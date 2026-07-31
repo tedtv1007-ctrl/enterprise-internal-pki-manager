@@ -1,6 +1,7 @@
 using System;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using EnterprisePKI.Shared.Models;
 using Microsoft.Extensions.Logging;
@@ -11,6 +12,7 @@ namespace EnterprisePKI.Collector.Services
     {
         private readonly HttpClient _httpClient;
         private readonly ILogger<ReportingService> _logger;
+        private static readonly JsonSerializerOptions s_jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
         public ReportingService(HttpClient httpClient, ILogger<ReportingService> logger)
         {
@@ -22,9 +24,13 @@ namespace EnterprisePKI.Collector.Services
         {
             try
             {
-                _logger.LogInformation("Reporting {Count} discovered certificates to Portal", 
+                _logger.LogInformation("Reporting {Count} discovered certificates to Portal",
                     report.Certificates.Count);
-                
+
+                // Log full JSON payload before POSTing for local debugging
+                string payload = JsonSerializer.Serialize(report, s_jsonOptions);
+                _logger.LogInformation("Discovery payload: {Payload}", payload);
+
                 var response = await _httpClient.PostAsJsonAsync("api/certificates/discovery", report);
                 
                 if (response.IsSuccessStatusCode)
