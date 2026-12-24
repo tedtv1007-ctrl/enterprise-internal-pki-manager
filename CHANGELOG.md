@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (breaking: every Collector needs its own token)
+- Each Collector has its own token and only sees and updates jobs for its own host. Before, any Collector could read every host's PFX and password
+- The management token can no longer read deployment secrets, and agent tokens cannot use the management API
+- Rate limits are counted per agent instead of per IP address
+- A deployment job is refused unless its PFX holds the selected certificate and its private key
+
+### Upgrading
+1. Run `src/Portal/Schema/migrations/001-agent-tokens.sql` on the existing database
+2. For each host: `POST /api/agents/{hostname}/token`, then set `Portal:AgentToken` in that Collector's settings (it replaces `Portal:ApiAuthToken`)
+3. Upgrade Portal and Collectors together: `/api/certificates/discovery`, `/api/deployments/jobs/{hostname}` and `/api/deployments/jobs/{id}/status` moved to `/api/agent`
+
+### Added
+- Collectors send a heartbeat every minute, so running agents show as online
+- Certificates past their end date are reported as `Expired`
+
 ### Fixed (truthful results)
 - Gateway no longer returns a made-up certificate when the CA is missing, unreachable or refuses; it returns 422 (rejected) or 502 (unavailable)
 - Gateway validates the CSR, stores the real issued certificate, and checks that it matches the CSR's key

@@ -2,9 +2,12 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
+using Dapper;
+using EnterprisePKI.Portal.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace EnterprisePKI.Portal;
 
@@ -26,10 +29,11 @@ public sealed class PortalApiBearerAuthenticationHandler : AuthenticationHandler
         _environment = environment;
     }
 
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var bypassInTesting = _environment.IsEnvironment("Testing")
-            && _configuration.GetValue("Portal:BypassAuthInTesting", false);
+            && _configuration.GetValue("Portal:BypassAuthInTesting", false)
+            && !Request.Headers.ContainsKey("Authorization");
 
         if (bypassInTesting)
         {
@@ -42,32 +46,37 @@ public sealed class PortalApiBearerAuthenticationHandler : AuthenticationHandler
             var testIdentity = new ClaimsIdentity(testClaims, Scheme.Name);
             var testPrincipal = new ClaimsPrincipal(testIdentity);
             var testTicket = new AuthenticationTicket(testPrincipal, Scheme.Name);
-            return Task.FromResult(AuthenticateResult.Success(testTicket));
+            return AuthenticateResult.Success(testTicket);
         }
 
         var configuredToken = _configuration["Portal:ApiAuthToken"];
         if (string.IsNullOrWhiteSpace(configuredToken))
         {
-            return Task.FromResult(AuthenticateResult.Fail("Portal API auth token is not configured."));
+            return AuthenticateResult.Fail("Portal API auth token is not configured.");
         }
 
         if (!Request.Headers.TryGetValue("Authorization", out var authHeaderValues))
         {
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return AuthenticateResult.NoResult();
         }
 
         var authHeader = authHeaderValues.ToString();
         if (!authHeader.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return AuthenticateResult.NoResult();
         }
 
         var token = authHeader[BearerPrefix.Length..].Trim();
+        if (AgentTokens.IsAgentToken(token))
+        {
+            return await AuthenticateAgentAsync(token);
+        }
+
         if (!CryptographicOperations.FixedTimeEquals(
                 Encoding.UTF8.GetBytes(token),
                 Encoding.UTF8.GetBytes(configuredToken)))
         {
-            return Task.FromResult(AuthenticateResult.Fail("Invalid portal API bearer token."));
+            return AuthenticateResult.Fail("Invalid portal API bearer token.");
         }
 
         var claims = new[]
@@ -80,6 +89,25 @@ public sealed class PortalApiBearerAuthenticationHandler : AuthenticationHandler
         var principal = new ClaimsPrincipal(identity);
         var ticket = new AuthenticationTicket(principal, Scheme.Name);
 
-        return Task.FromResult(AuthenticateResult.Success(ticket));
+        return AuthenticateResult.Success(ticket);
+    }
+
+    private async Task<AuthenticateResult> AuthenticateAgentAsync(string token)
+    {
+        using var db = new NpgsqlConnection(_configuration.GetConnectionString("DefaultConnection"));
+        var hostname = await db.QueryFirstOrDefaultAsync<string>(
+            "SELECT Hostname FROM Endpoints WHERE TokenHash = @Hash", new { Hash = AgentTokens.Hash(token) });
+        if (hostname is null)
+        {
+            return AuthenticateResult.Fail("Invalid agent token.");
+        }
+
+        var identity = new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, $"agent:{hostname}"),
+            new Claim("scope", "portal.agent"),
+            new Claim(AgentTokens.HostClaim, hostname)
+        ], Scheme.Name);
+        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
     }
 }

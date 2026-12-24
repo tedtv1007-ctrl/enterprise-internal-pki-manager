@@ -16,7 +16,7 @@ string portalUrl = builder.Configuration["Portal:Url"] ?? "http://localhost:5000
 // Services
 builder.Services.AddHttpClient<ReportingService>((client) => {
     client.BaseAddress = new Uri(portalUrl);
-    var portalToken = builder.Configuration["Portal:ApiAuthToken"];
+    var portalToken = builder.Configuration["Portal:AgentToken"];
     if (!string.IsNullOrWhiteSpace(portalToken))
     {
         client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", portalToken);
@@ -52,10 +52,28 @@ namespace EnterprisePKI.Collector.Services
             _serviceProvider = serviceProvider;
         }
 
-        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        protected override Task ExecuteAsync(CancellationToken stoppingToken)
         {
             _logger.LogInformation("Collector Agent started at: {Time}", DateTimeOffset.Now);
+            return Task.WhenAll(SendHeartbeatsAsync(stoppingToken), RunCyclesAsync(stoppingToken));
+        }
 
+        // Runs beside the hourly cycle: the Portal shows an agent offline after 5 minutes of silence.
+        private async Task SendHeartbeatsAsync(CancellationToken stoppingToken)
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                using (var scope = _serviceProvider.CreateScope())
+                {
+                    await scope.ServiceProvider.GetRequiredService<ReportingService>().SendHeartbeatAsync();
+                }
+
+                await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+            }
+        }
+
+        private async Task RunCyclesAsync(CancellationToken stoppingToken)
+        {
             while (!stoppingToken.IsCancellationRequested)
             {
                 _logger.LogInformation("Running agent cycle...");
@@ -75,7 +93,7 @@ namespace EnterprisePKI.Collector.Services
                     await reportingService.ReportDiscoveryAsync(report);
 
                     // 2. Deployment Jobs
-                    var jobs = await reportingService.GetPendingJobsAsync(Environment.MachineName);
+                    var jobs = await reportingService.GetPendingJobsAsync();
                     foreach (var job in jobs)
                     {
                         _logger.LogInformation("Processing deployment job {JobId} for cert {CertId}", job.Id, job.CertificateId);

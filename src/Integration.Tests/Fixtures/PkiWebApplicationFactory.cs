@@ -30,6 +30,7 @@ public class PkiWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLi
             });
         });
 
+        builder.UseSetting("Portal:RateLimiting:PermitLimit", "1000");
         builder.UseEnvironment("Testing");
     }
 

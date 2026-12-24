@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using EnterprisePKI.Portal;
 using EnterprisePKI.Portal.Security;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.RateLimiting;
@@ -19,7 +20,10 @@ builder.Services.AddAuthentication("PortalApiBearer")
         "PortalApiBearer",
         _ => { });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorizationBuilder()
+    // [Authorize] on its own means the management API, which agents must not reach.
+    .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireClaim("scope", "portal.api").Build())
+    .AddPolicy("Agent", policy => policy.RequireClaim("scope", "portal.agent"));
 builder.Services.AddDataProtection();
 builder.Services.AddSingleton<IDataProtectorFacade>(sp =>
 {
@@ -161,9 +165,10 @@ app.UseHttpsRedirection();
 
 app.UseRouting();
 
-app.UseRateLimiter();
-
 app.UseAuthentication();
+
+// After authentication, so that each agent is counted on its own instead of by IP address.
+app.UseRateLimiter();
 
 app.UseAuthorization();
 

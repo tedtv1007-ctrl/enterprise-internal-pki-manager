@@ -144,7 +144,7 @@ public class ReportingServiceTests
         var service = new ReportingService(httpClient, _loggerMock.Object);
 
         // Act
-        var result = await service.GetPendingJobsAsync("web01");
+        var result = await service.GetPendingJobsAsync();
 
         // Assert
         result.Should().HaveCount(1);
@@ -158,7 +158,7 @@ public class ReportingServiceTests
         var service = new ReportingService(httpClient, _loggerMock.Object);
 
         // Act
-        var result = await service.GetPendingJobsAsync("web01");
+        var result = await service.GetPendingJobsAsync();
 
         // Assert
         result.Should().BeEmpty();
@@ -178,10 +178,39 @@ public class ReportingServiceTests
         await act.Should().NotThrowAsync();
     }
 
+    [Fact]
+    public async Task AgentCalls_UseTheAgentApi()
+    {
+        var handler = new MockHandler(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Array.Empty<DeploymentJob>()) });
+        var service = new ReportingService(new HttpClient(handler) { BaseAddress = new Uri("http://localhost:5000") }, _loggerMock.Object);
+        var jobId = Guid.NewGuid();
+
+        await service.SendHeartbeatAsync();
+        await service.ReportDiscoveryAsync(new DiscoveryReport());
+        await service.GetPendingJobsAsync();
+        await service.UpdateJobStatusAsync(jobId, "Completed");
+
+        handler.Paths.Should().Equal("/api/agent/heartbeat", "/api/agent/discovery", "/api/agent/jobs", $"/api/agent/jobs/{jobId}/status");
+    }
+
+    [Fact]
+    public async Task RefusedToken_IsLoggedAsAnError()
+    {
+        var service = new ReportingService(CreateHttpClient(new HttpResponseMessage(HttpStatusCode.Unauthorized)), _loggerMock.Object);
+
+        await service.GetPendingJobsAsync();
+        await service.SendHeartbeatAsync();
+        await service.UpdateJobStatusAsync(Guid.NewGuid(), "Completed");
+
+        _loggerMock.Verify(l => l.Log(LogLevel.Error, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Exactly(3));
+    }
+
     private class MockHandler : HttpMessageHandler
     {
         private readonly HttpResponseMessage? _response;
         private readonly Exception? _exception;
+        public List<string> Paths { get; } = [];
 
         public MockHandler(HttpResponseMessage? response = null, Exception? exception = null)
         {
@@ -191,6 +220,7 @@ public class ReportingServiceTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Paths.Add(request.RequestUri!.AbsolutePath);
             if (_exception != null) throw _exception;
             return Task.FromResult(_response!);
         }

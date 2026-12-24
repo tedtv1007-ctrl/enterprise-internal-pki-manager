@@ -307,7 +307,7 @@ Portal.UI/
 ┌────────────────────────────────────────────────────────────────┐
 │  Layer 2: Service-to-Service Authentication                     │
 │  - Static Bearer Tokens (高熵隨機字串)                         │
-│  - Portal ↔ Collector: Portal:ApiAuthToken                     │
+│  - Portal ↔ Collector: 每台主機專屬 Token                     │
 │  - Portal ↔ Gateway: Gateway:ServiceAuthToken                  │
 │  - Portal.UI ↔ Portal: PortalApi:AuthToken                     │
 └────────────────────────────────────────────────────────────────┘
@@ -436,6 +436,7 @@ Portal.UI/
 │      IPAddress        VARCHAR(64)                                 │
 │      Type             VARCHAR(64) NOT NULL                        │
 │      LastHeartbeat    TIMESTAMPTZ                                 │
+│      TokenHash        CHAR(64) UNIQUE                             │
 └────────────────────┬──────────────────────────────────────────────┘
                      │ M:N
           ┌──────────┴──────────────┐
@@ -472,7 +473,7 @@ Portal.UI/
 | Portal → Gateway | HTTP/HTTPS + Bearer + Scope | `Gateway:ServiceAuthToken` | 單向 |
 | Gateway → WindowsAgent | HTTP（內網） | 無（網路隔離） | 單向 |
 | WindowsAgent → ADCS | DCOM/RPC | Windows Kerberos | 單向 |
-| Collector → Portal | HTTP/HTTPS + Bearer | `Portal:ApiAuthToken` | 單向 |
+| Collector → Portal | HTTP/HTTPS + Bearer | `Portal:AgentToken`（每台主機不同） | 單向 |
 
 ### 6.2 ADCS 整合流程
 
@@ -506,7 +507,7 @@ Collector           Portal              WindowsAgent(target)
     │──POST /discovery─▶│                        │
     │◀──200 OK──────────│                        │
     │                   │                        │
-    │──GET /jobs/{host}▶│                        │
+    │──GET /agent/jobs─▶│                        │
     │◀──List<Job>───────│                        │
     │                   │                        │
     │──Install PFX────────────────────────────────▶ (X509Store.Add)
@@ -864,7 +865,7 @@ services.AddRateLimiter(options =>
 
 Collector 天生支援水平擴展：
 - 每個主機部署一個獨立 Collector 實例
-- 透過 `hostname` 識別（`GET /api/deployments/jobs/{hostname}`）
+- 透過專屬的 Agent Token 識別主機（`GET /api/agent/jobs`）
 - 無共享狀態，無需協調機制
 
 ### 9.3 未來整合擴展點

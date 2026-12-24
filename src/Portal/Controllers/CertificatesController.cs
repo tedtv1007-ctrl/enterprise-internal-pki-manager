@@ -28,6 +28,17 @@ namespace EnterprisePKI.Portal.Controllers
 
         private IDbConnection CreateConnection() => new NpgsqlConnection(_connectionString);
 
+        private static void PrepareForDisplay(Certificate certificate)
+        {
+            certificate.RawData = null;
+
+            // Nothing updates the stored status when a certificate runs out, so work it out when reading.
+            if (certificate.Status != "Revoked" && certificate.NotAfter <= DateTime.UtcNow)
+            {
+                certificate.Status = "Expired";
+            }
+        }
+
         [HttpGet]
         [ProducesResponseType(typeof(PaginatedResult<Certificate>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiError), StatusCodes.Status400BadRequest)]
@@ -45,7 +56,7 @@ namespace EnterprisePKI.Portal.Controllers
                 "SELECT * FROM Certificates ORDER BY NotAfter ASC OFFSET @Offset LIMIT @Limit", 
                 new { Offset = offset, Limit = pageSize });
 
-            foreach (var c in certs) c.RawData = null;
+            foreach (var c in certs) PrepareForDisplay(c);
             
             return Ok(new PaginatedResult<Certificate>
             {
@@ -64,7 +75,7 @@ namespace EnterprisePKI.Portal.Controllers
             using var db = CreateConnection();
             var cert = await db.QueryFirstOrDefaultAsync<Certificate>("SELECT * FROM Certificates WHERE Id = @Id", new { Id = id });
             if (cert == null) return NotFound(new ApiError("NotFound", $"Certificate {id} not found"));
-            cert.RawData = null;
+            PrepareForDisplay(cert);
             return Ok(cert);
         }
 
@@ -84,84 +95,6 @@ namespace EnterprisePKI.Portal.Controllers
             
             await db.ExecuteAsync(sql, cert);
             return CreatedAtAction(nameof(GetById), new { id = cert.Id }, cert);
-        }
-
-        [HttpPost("discovery")]
-        [ProducesResponseType(StatusCodes.Status200OK)]
-        [ProducesResponseType(typeof(ApiError), StatusCodes.Status400BadRequest)]
-        [ProducesResponseType(typeof(ApiError), StatusCodes.Status500InternalServerError)]
-        public async Task<IActionResult> ReportDiscovery(DiscoveryReport report)
-        {
-            if (string.IsNullOrWhiteSpace(report.Hostname))
-            {
-                return BadRequest(new ApiError("ValidationError", "Hostname is required."));
-            }
-
-            if (report.Certificates is null || report.Certificates.Count == 0)
-            {
-                return BadRequest(new ApiError("ValidationError", "At least one discovered certificate is required."));
-            }
-
-            using var db = CreateConnection();
-            db.Open();
-            using var trans = db.BeginTransaction();
-
-            try
-            {
-                // 1. Ensure Endpoint exists
-                var endpointId = await db.QueryFirstOrDefaultAsync<Guid?>(
-                    "SELECT Id FROM Endpoints WHERE Hostname = @Hostname", 
-                    new { Hostname = report.Hostname }, 
-                    transaction: trans);
-
-                if (endpointId == null)
-                {
-                    endpointId = Guid.NewGuid();
-                    await db.ExecuteAsync(
-                        "INSERT INTO Endpoints (Id, Hostname, Type) VALUES (@Id, @Hostname, 'Windows')",
-                        new { Id = endpointId, Hostname = report.Hostname },
-                        transaction: trans);
-                }
-
-                // 2. Process discovered certificates
-                foreach (var discovered in report.Certificates)
-                {
-                    // Check if cert exists in our DB
-                    var certId = await db.QueryFirstOrDefaultAsync<Guid?>(
-                        "SELECT Id FROM Certificates WHERE Thumbprint = @Thumbprint",
-                        new { Thumbprint = discovered.Thumbprint },
-                        transaction: trans);
-
-                    if (certId == null)
-                    {
-                        // Record as "Unmanaged" or "Discovered" certificate
-                        certId = Guid.NewGuid();
-                        var discoveredCertificate = DiscoveredCertificateMapper.ToUnmanagedCertificate(certId.Value, discovered);
-                        await db.ExecuteAsync(
-                            @"INSERT INTO Certificates (Id, CommonName, SerialNumber, Thumbprint, IssuerDN, NotBefore, NotAfter, Algorithm, KeySize, Status)
-                              VALUES (@Id, @CommonName, @SerialNumber, @Thumbprint, @IssuerDN, @NotBefore, @NotAfter, @Algorithm, @KeySize, @Status)",
-                            discoveredCertificate,
-                            transaction: trans);
-                    }
-
-                    // 3. Update/Insert Deployment record
-                    await db.ExecuteAsync(
-                        @"INSERT INTO CertificateDeployments (CertificateId, EndpointId, LastSeen)
-                          VALUES (@CertificateId, @EndpointId, CURRENT_TIMESTAMP)
-                          ON CONFLICT (CertificateId, EndpointId) DO UPDATE SET LastSeen = CURRENT_TIMESTAMP",
-                        new { CertificateId = certId, EndpointId = endpointId },
-                        transaction: trans);
-                }
-
-                trans.Commit();
-                return Ok(new { Message = "Discovery processed successfully" });
-            }
-            catch (Exception)
-            {
-                trans.Rollback();
-                // Avoid leaking internal exception details per security-audit skill
-                return StatusCode(500, new ApiError("InternalServerError", "An error occurred while processing discovery report."));
-            }
         }
 
         [HttpPost("request")]
