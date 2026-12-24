@@ -14,6 +14,9 @@ namespace EnterprisePKI.Shared.Models
         public DateTime RequestedAt { get; set; }
     }
 
+    /// <summary>Portal's answer to a certificate request. Status is Issued, Rejected or Pending.</summary>
+    public record CertificateRequestResult(Guid RequestId, string Status, Guid? CertificateId = null, string? Reason = null);
+
     public class Endpoint
     {
         public Guid Id { get; set; }

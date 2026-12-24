@@ -1,157 +1,181 @@
-using Moq;
-using FluentAssertions;
-using EnterprisePKI.Shared.Models;
-using EnterprisePKI.Gateway.Services;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using EnterprisePKI.Gateway.Services;
+using EnterprisePKI.Shared.Interfaces;
+using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Gateway.Tests;
 
-public class AdcsGatewayServiceTests
+public sealed class AdcsGatewayServiceTests : IDisposable
 {
-    private readonly Mock<ILogger<AdcsGatewayService>> _loggerMock;
+    private const string ProxyUrl = "http://windows-proxy:5050";
+    private readonly RSA _key = RSA.Create(2048);
 
-    public AdcsGatewayServiceTests()
+    public void Dispose() => _key.Dispose();
+
+    private static AdcsGatewayService CreateService(HttpMessageHandler handler, string proxyUrl = ProxyUrl)
     {
-        _loggerMock = new Mock<ILogger<AdcsGatewayService>>();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["AdcsProxy:Url"] = proxyUrl })
+            .Build();
+        return new AdcsGatewayService(NullLogger<AdcsGatewayService>.Instance, new HttpClient(handler), config);
     }
 
-    private static IConfiguration CreateConfig(string proxyUrl = "")
+    private static string CreateCsr(RSA key, string cn = "app1.corp.local") =>
+        new CertificateRequest($"CN={cn}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSigningRequestPem();
+
+    /// <summary>Stands in for the CA: a real certificate for the given key.</summary>
+    private static X509Certificate2 Issue(AsymmetricAlgorithm key, string cn = "app1.corp.local")
     {
-        var configData = new Dictionary<string, string?>
+        var request = key is ECDsa ec
+            ? new CertificateRequest($"CN={cn}", ec, HashAlgorithmName.SHA256)
+            : new CertificateRequest($"CN={cn}", (RSA)key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(90));
+    }
+
+    private static MockHandler ProxyReturning(string certificateBase64) =>
+        new(new HttpResponseMessage(HttpStatusCode.OK)
         {
-            { "AdcsProxy:Url", proxyUrl }
-        };
-        return new ConfigurationBuilder()
-            .AddInMemoryCollection(configData)
-            .Build();
+            Content = JsonContent.Create(new { CertificateBase64 = certificateBase64 })
+        });
+
+    [Fact]
+    public async Task Issue_ProxyReturnsCertificate_StoresTheIssuedCertificateBytes()
+    {
+        using var issued = Issue(_key);
+        var service = CreateService(ProxyReturning(Convert.ToBase64String(issued.RawData)));
+
+        var cert = await service.IssueCertificateAsync(CreateCsr(_key), "WebServer");
+
+        cert.RawData.Should().Equal(issued.RawData);
     }
 
     [Fact]
-    public async Task IssueCertificateAsync_NoProxy_ReturnsMockCertificate()
+    public async Task Issue_ProxyReturnsCertificate_ReadsDetailsFromTheCertificateItself()
     {
-        // Arrange
-        var config = CreateConfig(); // empty proxy URL
-        var handler = new MockHandler(new HttpResponseMessage(HttpStatusCode.OK));
-        var httpClient = new HttpClient(handler);
-        var service = new AdcsGatewayService(_loggerMock.Object, httpClient, config);
+        using var issued = Issue(_key);
+        var service = CreateService(ProxyReturning(Convert.ToBase64String(issued.RawData)));
 
-        // Act
-        var cert = await service.IssueCertificateAsync("test-csr", "WebServer");
+        var cert = await service.IssueCertificateAsync(CreateCsr(_key), "WebServer");
 
-        // Assert
-        cert.Should().NotBeNull();
-        cert.CommonName.Should().Be("mock-cert.enterprise.local");
+        cert.CommonName.Should().Be("app1.corp.local");
+        cert.SerialNumber.Should().Be(issued.SerialNumber);
+        cert.Thumbprint.Should().Be(issued.Thumbprint);
+        cert.IssuerDN.Should().Be(issued.Issuer);
+        cert.NotBefore.Should().Be(issued.NotBefore.ToUniversalTime());
+        cert.NotAfter.Should().Be(issued.NotAfter.ToUniversalTime());
         cert.Algorithm.Should().Be("RSA-2048");
         cert.KeySize.Should().Be(2048);
-        cert.IsPQC.Should().BeFalse();
-        cert.IssuerDN.Should().Contain("Mock CA");
     }
 
     [Fact]
-    public async Task IssueCertificateAsync_NoProxy_SetsTimestamps()
+    public async Task Issue_EcdsaCertificate_ReportsEcdsaAlgorithm()
     {
-        // Arrange
-        var config = CreateConfig();
+        using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        using var issued = Issue(ec);
+        var csr = new CertificateRequest("CN=app1.corp.local", ec, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        var service = CreateService(ProxyReturning(Convert.ToBase64String(issued.RawData)));
+
+        var cert = await service.IssueCertificateAsync(csr, "WebServer");
+
+        cert.Algorithm.Should().Be("ECDSA-384");
+        cert.KeySize.Should().Be(384);
+    }
+
+    [Fact]
+    public async Task Issue_NoProxyConfigured_ReportsCaUnavailable()
+    {
+        var service = CreateService(new MockHandler(), proxyUrl: "");
+
+        var act = () => service.IssueCertificateAsync(CreateCsr(_key), "WebServer");
+
+        await act.Should().ThrowAsync<CertificateAuthorityUnavailableException>();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.NotImplemented)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    public async Task Issue_ProxyFails_ReportsCaUnavailable(HttpStatusCode status)
+    {
+        var service = CreateService(new MockHandler(new HttpResponseMessage(status)));
+
+        var act = () => service.IssueCertificateAsync(CreateCsr(_key), "WebServer");
+
+        await act.Should().ThrowAsync<CertificateAuthorityUnavailableException>();
+    }
+
+    [Fact]
+    public async Task Issue_ProxyUnreachable_ReportsCaUnavailable()
+    {
+        var service = CreateService(new MockHandler(exception: new HttpRequestException("refused")));
+
+        var act = () => service.IssueCertificateAsync(CreateCsr(_key), "WebServer");
+
+        await act.Should().ThrowAsync<CertificateAuthorityUnavailableException>();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    public async Task Issue_CaRefusesRequest_ReportsRejected(HttpStatusCode status)
+    {
+        var service = CreateService(new MockHandler(new HttpResponseMessage(status)));
+
+        var act = () => service.IssueCertificateAsync(CreateCsr(_key), "WebServer");
+
+        await act.Should().ThrowAsync<CertificateRequestRejectedException>();
+    }
+
+    [Theory]
+    [InlineData("not a csr")]
+    [InlineData("-----BEGIN CERTIFICATE REQUEST-----\nAAAA\n-----END CERTIFICATE REQUEST-----")]
+    public async Task Issue_MalformedCsr_IsRejectedWithoutContactingCa(string csr)
+    {
         var handler = new MockHandler(new HttpResponseMessage(HttpStatusCode.OK));
-        var httpClient = new HttpClient(handler);
-        var service = new AdcsGatewayService(_loggerMock.Object, httpClient, config);
 
-        // Act
-        var before = DateTime.UtcNow;
-        var cert = await service.IssueCertificateAsync("csr", "Template");
-        var after = DateTime.UtcNow;
+        var act = () => CreateService(handler).IssueCertificateAsync(csr, "WebServer");
 
-        // Assert
-        cert.NotBefore.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
-        cert.NotAfter.Should().BeAfter(cert.NotBefore);
-        cert.CreatedAt.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
+        await act.Should().ThrowAsync<CertificateRequestRejectedException>();
+        handler.Calls.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("AAAA")]
+    [InlineData("MOCK_CERT_DATA_FROM_ADCS")]
+    public async Task Issue_ProxyReturnsUnreadableCertificate_ReportsCaUnavailable(string certificateBase64)
+    {
+        var service = CreateService(ProxyReturning(certificateBase64));
+
+        var act = () => service.IssueCertificateAsync(CreateCsr(_key), "WebServer");
+
+        await act.Should().ThrowAsync<CertificateAuthorityUnavailableException>();
     }
 
     [Fact]
-    public async Task RevokeCertificateAsync_ReturnsTrue()
+    public async Task Issue_CertificateIsForAnotherKey_ReportsCaUnavailable()
     {
-        // Arrange
-        var config = CreateConfig();
-        var handler = new MockHandler(new HttpResponseMessage(HttpStatusCode.OK));
-        var httpClient = new HttpClient(handler);
-        var service = new AdcsGatewayService(_loggerMock.Object, httpClient, config);
+        using var otherKey = RSA.Create(2048);
+        using var issued = Issue(otherKey);
+        var service = CreateService(ProxyReturning(Convert.ToBase64String(issued.RawData)));
 
-        // Act
-        var result = await service.RevokeCertificateAsync("SN-12345", 1);
+        var act = () => service.IssueCertificateAsync(CreateCsr(_key), "WebServer");
 
-        // Assert
-        result.Should().BeTrue();
+        await act.Should().ThrowAsync<CertificateAuthorityUnavailableException>();
     }
 
     [Fact]
-    public async Task IssueCertificateAsync_NoProxy_EachCallGeneratesUniqueSerialNumber()
+    public async Task Revoke_IsNotImplemented_DoesNotReportSuccess()
     {
-        // Arrange
-        var config = CreateConfig();
-        var handler = new MockHandler(new HttpResponseMessage(HttpStatusCode.OK));
-        var httpClient = new HttpClient(handler);
-        var service = new AdcsGatewayService(_loggerMock.Object, httpClient, config);
+        var act = () => CreateService(new MockHandler()).RevokeCertificateAsync("SN-12345", 1);
 
-        // Act
-        var cert1 = await service.IssueCertificateAsync("csr1", "WebServer");
-        var cert2 = await service.IssueCertificateAsync("csr2", "WebServer");
-
-        // Assert
-        cert1.SerialNumber.Should().NotBe(cert2.SerialNumber);
-        cert1.Thumbprint.Should().NotBe(cert2.Thumbprint);
-    }
-
-    [Fact]
-    public async Task IssueCertificateAsync_WithProxy_Success_ReturnsCertificateFromProxy()
-    {
-        // Arrange
-        var proxyResponse = new
-        {
-            SerialNumber = "PROXY-SN-001",
-            Thumbprint = "PROXY-THUMB-001",
-            CommonName = "proxy-issued.enterprise.local",
-            IssuerDN = "CN=Enterprise CA",
-            NotBefore = DateTime.UtcNow,
-            NotAfter = DateTime.UtcNow.AddYears(1),
-            CertificateBase64 = "AAAA"
-        };
-        var httpResponse = new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = JsonContent.Create(proxyResponse)
-        };
-        var config = CreateConfig("http://windows-proxy:5050");
-        var handler = new MockHandler(httpResponse);
-        var httpClient = new HttpClient(handler);
-        var service = new AdcsGatewayService(_loggerMock.Object, httpClient, config);
-
-        // Act
-        var cert = await service.IssueCertificateAsync("real-csr", "WebServer");
-
-        // Assert
-        cert.Should().NotBeNull();
-        cert.SerialNumber.Should().Be("PROXY-SN-001");
-        cert.CommonName.Should().Be("proxy-issued.enterprise.local");
-        cert.IssuerDN.Should().Be("CN=Enterprise CA");
-    }
-
-    [Fact]
-    public async Task IssueCertificateAsync_WithProxy_Failure_FallsBackToMock()
-    {
-        // Arrange — proxy returns server error → service falls back to mock
-        var config = CreateConfig("http://windows-proxy:5050");
-        var handler = new MockHandler(new HttpResponseMessage(HttpStatusCode.InternalServerError));
-        var httpClient = new HttpClient(handler);
-        var service = new AdcsGatewayService(_loggerMock.Object, httpClient, config);
-
-        // Act
-        var cert = await service.IssueCertificateAsync("csr", "WebServer");
-
-        // Assert — should get mock cert since proxy failed
-        cert.Should().NotBeNull();
-        cert.CommonName.Should().Be("mock-cert.enterprise.local");
+        await act.Should().ThrowAsync<NotSupportedException>();
     }
 }
 
@@ -159,6 +183,7 @@ public class MockHandler : HttpMessageHandler
 {
     private readonly HttpResponseMessage? _response;
     private readonly Exception? _exception;
+    public int Calls { get; private set; }
 
     public MockHandler(HttpResponseMessage? response = null, Exception? exception = null)
     {
@@ -168,6 +193,7 @@ public class MockHandler : HttpMessageHandler
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        Calls++;
         if (_exception != null) throw _exception;
         return Task.FromResult(_response!);
     }

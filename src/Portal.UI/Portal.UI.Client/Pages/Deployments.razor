@@ -2,7 +2,7 @@
 @using Portal.UI.Client.Services
 @using EnterprisePKI.Shared.Models
 @inject PkiApiClient ApiClient
-@rendermode InteractiveAuto
+@rendermode InteractiveServer
 
 <PageTitle>Deployment Center</PageTitle>
 
@@ -16,7 +16,7 @@
     </RadzenStack>
 
     <!-- Stats Row -->
-    @if (jobs != null)
+    @if (jobs != null && !loadFailed)
     {
         <RadzenRow Gap="1rem">
             <RadzenColumn SizeSM="6" SizeMD="3">
@@ -74,7 +74,11 @@
             </RadzenStack>
         </div>
 
-        @if (jobs == null)
+        @if (loadFailed)
+        {
+            <Portal.UI.Client.Components.LoadError />
+        }
+        else if (jobs == null)
         {
             <div style="padding: 2rem; text-align: center;">
                 <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" />
@@ -145,6 +149,7 @@
 </RadzenStack>
 
 @code {
+    private bool loadFailed;
     private List<DeploymentJob>? jobs;
 
     protected override async Task OnInitializedAsync()
@@ -157,17 +162,11 @@
         try
         {
             jobs = await ApiClient.GetDeploymentJobsAsync();
+            loadFailed = false;
         }
         catch (Exception)
         {
-            jobs = new List<DeploymentJob>
-            {
-                new DeploymentJob { CreatedAt = DateTime.UtcNow.AddHours(-2), TargetHostname = "WIN-IIS-PROD-02", StoreLocation = "My/LocalMachine", CertificateId = Guid.NewGuid(), Status = "Completed", CompletedAt = DateTime.UtcNow.AddHours(-1).AddMinutes(-55) },
-                new DeploymentJob { CreatedAt = DateTime.UtcNow.AddMinutes(-15), TargetHostname = "K8S-WORKER-07", StoreLocation = "/etc/pki/tls/certs/", CertificateId = Guid.NewGuid(), Status = "InProgress" },
-                new DeploymentJob { CreatedAt = DateTime.UtcNow.AddHours(-3), TargetHostname = "WIN-IIS-PROD-02", StoreLocation = "My/LocalMachine", CertificateId = Guid.NewGuid(), Status = "Failed", ErrorMessage = "Access denied to Certificate Store. Insufficient permissions." },
-                new DeploymentJob { CreatedAt = DateTime.UtcNow.AddMinutes(-5), TargetHostname = "K8S-WORKER-07", StoreLocation = "/var/lib/postgresql/certs/", CertificateId = Guid.NewGuid(), Status = "Pending" },
-                new DeploymentJob { CreatedAt = DateTime.UtcNow.AddHours(-5), TargetHostname = "F5-LB-EDGE-01", StoreLocation = "clientssl/api-gateway", CertificateId = Guid.NewGuid(), Status = "Completed", CompletedAt = DateTime.UtcNow.AddHours(-4).AddMinutes(-50) }
-            };
+            loadFailed = true;
         }
     }
 

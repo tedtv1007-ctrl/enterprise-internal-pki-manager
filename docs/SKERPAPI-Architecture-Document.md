@@ -438,7 +438,7 @@ Gateway 是 Portal 與 ADCS 之間的唯一通道，實作以下職責：
 
 1. **驗證請求**：確認來自 Portal 的 Bearer Token 合法
 2. **速率限制**：防止 CA 被超載（30 req/60s）
-3. **代理轉發**：將 CSR 轉發至 Windows Agent（或本地 mock）
+3. **代理轉發**：驗證 CSR 後轉發至 Windows Agent
 4. **回應標準化**：將 ADCS 回應轉換為統一 Certificate 物件
 
 #### ADCS 代理邏輯（AdcsGatewayService）
@@ -447,10 +447,11 @@ Gateway 是 Portal 與 ADCS 之間的唯一通道，實作以下職責：
 // 決策邏輯
 if (AdcsProxy:Url 已設定) {
     POST {proxy_url}/api/adcs/submit  // 轉發給 Windows Agent
-    return 解析後的 Certificate
-} else {
-    return Mock Certificate  // 開發/測試用
+    return 解析後的 Certificate     // 內容一律讀自實際簽發的憑證，且公鑰必須與 CSR 相符
 }
+// 絕不產生假憑證：
+//   CSR 無效或 CA 拒絕            → 422 RequestRejected（Portal 記為 Rejected）
+//   未設定 Proxy、連線失敗或回應無效 → 502 CaUnavailable（Portal 維持 Pending）
 ```
 
 **輸入 CSR 格式**：PEM 格式（`-----BEGIN CERTIFICATE REQUEST-----`）  
@@ -931,6 +932,8 @@ X-Client-Id: portal-service-01
 
 撤銷憑證。
 
+> ⚠️ **尚未實作**：目前一律回傳 `501 NotImplemented`，憑證不會被撤銷。以下為預定的 API 格式。
+
 **請求 Body**:
 ```json
 {
@@ -1342,11 +1345,11 @@ dotnet test src/Integration.Tests/Integration.Tests.csproj
 
 ---
 
-### Q2: Gateway 回傳 Mock 憑證
+### Q2: 憑證申請一直停在 Pending
 
-**原因**：`AdcsProxy:Url` 未設定，Gateway 會自動回退至 mock 模式。
+**原因**：Gateway 無法從 CA 取得憑證（`AdcsProxy:Url` 未設定、Windows Agent 無法連線，或兩邊的 `Gateway:ServiceAuthToken` 不一致）。Windows Agent 的 ADCS 提交功能尚未實作，目前一律回傳 501。Pending 的申請不會自動重送。
 
-**解決**：在 Gateway 的 appsettings 設定 Windows Agent URL：
+**解決**：查看 Gateway 記錄確認原因，並在 Gateway 的 appsettings 設定 Windows Agent URL：
 
 ```json
 {

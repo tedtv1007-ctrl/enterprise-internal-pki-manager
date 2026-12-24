@@ -1,7 +1,7 @@
 @page "/"
 @using Portal.UI.Client.Services
 @inject PkiApiClient ApiClient
-@rendermode InteractiveAuto
+@rendermode InteractiveServer
 
 <PageTitle>PKI Overview</PageTitle>
 
@@ -12,7 +12,11 @@
         <RadzenBadge Text="PQC READY" BadgeStyle="BadgeStyle.Info" />
     </RadzenStack>
 
-    @if (stats == null)
+    @if (loadFailed)
+    {
+        <Portal.UI.Client.Components.LoadError />
+    }
+    else if (stats == null)
     {
         <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" />
     }
@@ -132,6 +136,7 @@
 </RadzenStack>
 
 @code {
+    private bool loadFailed;
     private DashboardStats? stats;
 
     protected override async Task OnInitializedAsync()
@@ -142,7 +147,7 @@
         }
         catch (Exception)
         {
-            stats = new DashboardStats { TotalCertificates = 8, ExpiringSoon = 2, ActiveAgents = 4, PqcReadyCertificates = 3 };
+            loadFailed = true;
         }
     }
 }

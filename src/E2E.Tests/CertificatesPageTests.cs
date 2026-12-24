@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.RegularExpressions;
 using Microsoft.Playwright.NUnit;
 using Microsoft.Playwright;
 using FluentAssertions;
@@ -105,7 +108,7 @@ public class CertificatesPageTests : PageTest
         await Page.GotoAsync("/certificates");
         await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
 
-        // At least one PQC badge should be visible in the fallback data
+        // At least one PQC badge should be visible in the seed data
         var pqcBadge = Page.GetByText("PQC").First;
         await Expect(pqcBadge).ToBeVisibleAsync();
     }
@@ -139,7 +142,7 @@ public class CertificatesPageTests : PageTest
         var validationError = Page.GetByTestId("cert-validation-error");
         await Expect(validationError).ToBeVisibleAsync();
         var errorText = await validationError.TextContentAsync();
-        errorText.Should().Contain("Common Name is required");
+        errorText.Should().Contain("Requester and CSR are required");
     }
 
     [Test]
@@ -165,20 +168,33 @@ public class CertificatesPageTests : PageTest
         await Page.GetByTestId("request-new-cert-btn").ClickAsync();
         await Expect(Page.GetByTestId("cert-request-dialog")).ToBeVisibleAsync();
 
-        // Fill Common Name field
-        await Page.GetByPlaceholder("e.g. myapp.internal.enterprise.com").FillAsync("test.internal.enterprise.com");
-
-        // Select algorithm from dropdown
-        await Page.GetByTestId("cert-algorithm-select").ClickAsync();
-        await Page.GetByText("RSA-4096").ClickAsync();
+        using var key = RSA.Create(2048);
+        var csr = new CertificateRequest("CN=e2e.internal.enterprise.com", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSigningRequestPem();
+        await Page.GetByTestId("cert-requester-input").FillAsync("e2e@enterprise.com");
+        await Page.GetByTestId("cert-csr-input").FillAsync(csr);
 
         // Click Submit
         await Page.GetByTestId("cert-submit-btn").ClickAsync();
 
-        // Dialog should close after successful submission
+        // Dialog should close once the Portal has recorded the request
         await Expect(Page.GetByTestId("cert-request-dialog")).Not.ToBeVisibleAsync();
 
-        // Success notification should appear
-        await Expect(Page.GetByText("Certificate Requested")).ToBeVisibleAsync();
+        // The outcome depends on whether a CA is running behind the Portal
+        await Expect(Page.GetByText(new Regex("^(Certificate Issued|Request Pending)$"))).ToBeVisibleAsync();
+    }
+
+    [Test]
+    public async Task CertificatesPage_SecondVisit_IsStillInteractive()
+    {
+        // A page can look fine from prerendering alone, so prove that it responds.
+        await NavigateToCertificatesAsync();
+        await Page.WaitForTimeoutAsync(3000);
+        await NavigateToCertificatesAsync();
+        await Page.WaitForTimeoutAsync(3000);
+
+        await Page.GetByTestId("request-new-cert-btn").ClickAsync();
+
+        await Expect(Page.GetByTestId("cert-request-dialog")).ToBeVisibleAsync();
     }
 }

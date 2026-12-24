@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (truthful results)
+- Gateway no longer returns a made-up certificate when the CA is missing, unreachable or refuses; it returns 422 (rejected) or 502 (unavailable)
+- Gateway validates the CSR, stores the real issued certificate, and checks that it matches the CSR's key
+- Revocation returns 501 instead of claiming success; it is not implemented
+- WindowsAgent returns 501 instead of a fake certificate; ADCS submission is not implemented
+- Portal records refused requests as `Rejected`, with the reason
+- Portal UI submits certificate requests (it only showed a success message) and takes a CSR instead of a common name and algorithm
+- Portal UI shows an error when the API fails, instead of hard-coded sample data
+- Portal UI stopped responding from the second visit on, because the WebAssembly runtime failed to start; pages now use server rendering
+- Solution builds again: packages with known vulnerabilities upgraded, WindowsAgent and Portal.UI added to the solution
+- Gateway has a development service token, so Portal and Gateway work together with default settings
+
+### Removed
+- Placeholder page `/certificates/new`
+
 ### Added
 - Security headers middleware (X-Content-Type-Options, X-Frame-Options, CSP, Referrer-Policy, Permissions-Policy) on Portal and Gateway
 - HSTS (HTTP Strict Transport Security) enforcement on Portal and Gateway

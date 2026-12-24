@@ -34,6 +34,16 @@ namespace Portal.UI.Client.Services
             var res = await _http.GetFromJsonAsync<PaginatedResult<DeploymentJob>>("api/Deployments/jobs");
             return res?.Items?.ToList() ?? new();
         }
+
+        /// <summary>Submits a CSR. Throws <see cref="HttpRequestException"/> if the Portal did not accept it.</summary>
+        public async Task<CertificateRequestResult> RequestCertificateAsync(string requester, string csr, string templateName)
+        {
+            var response = await _http.PostAsJsonAsync("api/certificates/request",
+                new CertificateRequest { Requester = requester, CSR = csr, TemplateName = templateName });
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<CertificateRequestResult>()
+                ?? throw new HttpRequestException("The Portal returned an empty answer.");
+        }
     }
 
     public class DashboardStats

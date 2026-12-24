@@ -165,7 +165,7 @@ namespace EnterprisePKI.Portal.Controllers
         }
 
         [HttpPost("request")]
-        [ProducesResponseType(StatusCodes.Status201Created)]
+        [ProducesResponseType(typeof(CertificateRequestResult), StatusCodes.Status201Created)]
         [ProducesResponseType(typeof(ApiError), StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> RequestCertificate(CertificateRequest req)
         {
@@ -191,8 +191,8 @@ namespace EnterprisePKI.Portal.Controllers
             await db.ExecuteAsync(sql, req);
 
             // Forward to Gateway
-            var issuedCert = await _gatewayService.RequestIssuanceAsync(req);
-            if (issuedCert != null)
+            var issuance = await _gatewayService.RequestIssuanceAsync(req);
+            if (issuance.Certificate is { } issuedCert)
             {
                 // Save the certificate
                 issuedCert.Id = Guid.NewGuid();
@@ -214,13 +214,26 @@ namespace EnterprisePKI.Portal.Controllers
                 return CreatedAtAction(
                     nameof(GetRequestById),
                     new { id = req.Id },
-                    new { RequestId = req.Id, Status = "Issued", CertificateId = issuedCert.Id });
+                    new CertificateRequestResult(req.Id, "Issued", issuedCert.Id));
+            }
+
+            if (issuance.Outcome == Services.IssuanceOutcome.Rejected)
+            {
+                await db.ExecuteAsync("UPDATE CertificateRequests SET Status = 'Rejected' WHERE Id = @RequestId", new { RequestId = req.Id });
+
+                _logger.LogWarning("PKI_AUDIT: Certificate request rejected — RequestId={RequestId}, Reason={Reason}, by {Principal}",
+                    req.Id, issuance.Reason, principal);
+
+                return CreatedAtAction(
+                    nameof(GetRequestById),
+                    new { id = req.Id },
+                    new CertificateRequestResult(req.Id, "Rejected", Reason: issuance.Reason));
             }
 
             return CreatedAtAction(
                 nameof(GetRequestById),
                 new { id = req.Id },
-                new { RequestId = req.Id, Status = "Pending" });
+                new CertificateRequestResult(req.Id, "Pending"));
         }
 
         [HttpGet("requests/{id:guid}")]

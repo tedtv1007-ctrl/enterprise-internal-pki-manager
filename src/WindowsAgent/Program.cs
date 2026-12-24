@@ -1,6 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using EnterprisePKI.Shared.Models;
-using System.Runtime.Versioning;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -16,39 +14,15 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-app.MapPost("/api/adcs/submit", async ([FromBody] SubmitRequest request) =>
-{
-    // This part is Windows-only as it will use COM
-    if (!OperatingSystem.IsWindows())
-    {
-        return Results.BadRequest("This proxy must run on Windows to access ADCS via DCOM.");
-    }
-
-    return await Task.Run(() => {
-        try {
-            // Simulated COM call logic
-            // var certRequest = new CERTCLILib.CCertRequest();
-            // int disposition = certRequest.Submit(CR_IN_BASE64, request.Csr, null, request.CaConfig);
-            
-            Console.WriteLine($"[ADCS Proxy] Submitting CSR for {request.Template}");
-            
-            // In a real implementation, we would extract these from the issued certificate
-            return Results.Ok(new { 
-                SerialNumber = "PROXIED-" + Guid.NewGuid().ToString("N").Substring(0, 8).ToUpper(),
-                Thumbprint = Guid.NewGuid().ToString("N").ToUpper(),
-                CommonName = "Issued via ADCS Proxy",
-                IssuerDN = "CN=Enterprise Issuing CA, DC=enterprise, DC=local",
-                NotBefore = DateTime.UtcNow,
-                NotAfter = DateTime.UtcNow.AddYears(2),
-                CertificateBase64 = "MOCK_CERT_DATA_FROM_ADCS"
-            });
-        }
-        catch (Exception ex) {
-            return Results.Problem(ex.Message);
-        }
-    });
-});
+// Submitting to ADCS (CERTCLILib.CCertRequest, over DCOM) is not implemented yet. Say so, rather than
+// return a certificate that no CA issued. The contract once it is:
+//   200 { certificateBase64 }  the issued certificate, DER in Base64
+//   422                        the CA denied the request
+app.MapPost("/api/adcs/submit", ([FromBody] SubmitRequest request) =>
+    Results.Problem(
+        statusCode: StatusCodes.Status501NotImplemented,
+        title: "ADCS submission is not implemented. No certificate was issued."));
 
 app.Run();
 
-public record SubmitRequest(string Csr, string Template, string CaConfig);
+internal sealed record SubmitRequest(string Csr, string Template, string CaConfig);

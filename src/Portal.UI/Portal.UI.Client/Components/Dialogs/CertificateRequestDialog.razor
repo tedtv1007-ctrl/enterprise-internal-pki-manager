@@ -1,55 +1,78 @@
+@using EnterprisePKI.Shared.Models
+@using Portal.UI.Client.Services
 @using Radzen
 @inject DialogService DialogService
+@inject PkiApiClient ApiClient
 
 <div data-testid="cert-request-dialog" style="padding: 1rem; width: 100%;">
     <RadzenText TextStyle="TextStyle.H6">Request New Certificate</RadzenText>
-    <RadzenText TextStyle="TextStyle.Body1" Style="opacity:0.8; margin-top:0.5rem; display:block;">Fill the form and submit to request a new certificate.</RadzenText>
+    <RadzenText TextStyle="TextStyle.Body1" Style="opacity:0.8; margin-top:0.5rem; display:block;">
+        Create the key pair and CSR on the server that will use the certificate, then paste the CSR here. The private key stays on that server.
+    </RadzenText>
 
     <div style="margin-top:1rem;">
-        <RadzenLabel Text="Common Name (CN)" Style="display:block; margin-bottom:0.25rem;" />
-        <RadzenTextBox data-testid="cert-cn-input" @bind-Value="commonName" Placeholder="e.g. myapp.internal.enterprise.com" Style="width:100%; margin-bottom:0.75rem;" />
+        <RadzenLabel Text="Requester" Component="cert-requester" Style="display:block; margin-bottom:0.25rem;" />
+        <RadzenTextBox Name="cert-requester" data-testid="cert-requester-input" @bind-Value="requester" Placeholder="e.g. ops@enterprise.com" Style="width:100%; margin-bottom:0.75rem;" />
 
-        <RadzenLabel Text="Algorithm" Style="display:block; margin-bottom:0.25rem;" />
-        <RadzenDropDown data-testid="cert-algorithm-select" TValue="string" @bind-Value="algorithm" Data="@algorithms" Placeholder="Select algorithm" Style="width:100%; margin-bottom:0.75rem;" />
+        <RadzenLabel Text="CSR (PEM)" Component="cert-csr" Style="display:block; margin-bottom:0.25rem;" />
+        <RadzenTextArea Name="cert-csr" data-testid="cert-csr-input" @bind-Value="csr" Rows="8" Placeholder="-----BEGIN CERTIFICATE REQUEST-----" Style="width:100%; margin-bottom:0.75rem; font-family:monospace;" />
 
         <RadzenLabel Text="Template" Style="display:block; margin-bottom:0.25rem;" />
-        <RadzenDropDown data-testid="cert-template-select" TValue="string" @bind-Value="template" Data="@templates" Placeholder="Select template" Style="width:100%; margin-bottom:0.75rem;" />
+        <RadzenDropDown data-testid="cert-template-select" TValue="string" @bind-Value="template" Data="@templates" Style="width:100%; margin-bottom:0.75rem;" />
     </div>
 
-    @if (!string.IsNullOrWhiteSpace(validationError))
+    @if (error is not null)
     {
-        <RadzenText data-testid="cert-validation-error" TextStyle="TextStyle.Body2" Style="color: var(--rz-danger); margin-top:0.5rem;">@validationError</RadzenText>
+        <RadzenText data-testid="cert-validation-error" role="alert" TextStyle="TextStyle.Body2" Style="color: var(--rz-danger); margin-top:0.5rem;">@error</RadzenText>
     }
 
     <div style="margin-top:1rem; display:flex; justify-content:flex-end; gap:0.5rem;">
-        <RadzenButton data-testid="cert-cancel-btn" Text="Cancel" ButtonStyle="ButtonStyle.Light" Click="@(args => DialogService.Close(null))" />
-        <RadzenButton data-testid="cert-submit-btn" Text="Submit" ButtonStyle="ButtonStyle.Primary" Click="@(args => OnSubmit())" />
+        <RadzenButton data-testid="cert-cancel-btn" Text="Cancel" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(null))" />
+        <RadzenButton data-testid="cert-submit-btn" Text="Submit" ButtonStyle="ButtonStyle.Primary" IsBusy="@submitting" BusyText="Submitting..." Click="@SubmitAsync" />
     </div>
 </div>
 
 @code {
-    private string? commonName;
-    private string? algorithm;
-    private string? template;
-    private string? validationError;
+    private static readonly string[] templates = ["WebServer", "CodeSigning", "ClientAuth", "SmartCard"];
 
-    private readonly string[] algorithms = new[] { "RSA-2048", "RSA-4096", "ML-KEM-768", "ML-DSA-65" };
-    private readonly string[] templates = new[] { "WebServer", "CodeSigning", "ClientAuth", "SmartCard" };
+    private string? requester;
+    private string? csr;
+    private string template = templates[0];
+    private string? error;
+    private bool submitting;
 
-    private void OnSubmit()
+    /// <summary>Closes the dialog with the Portal's answer only once the request is issued or pending.</summary>
+    private async Task SubmitAsync()
     {
-        if (string.IsNullOrWhiteSpace(commonName))
+        if (string.IsNullOrWhiteSpace(requester) || string.IsNullOrWhiteSpace(csr))
         {
-            validationError = "Common Name is required.";
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(algorithm))
-        {
-            validationError = "Please select an algorithm.";
+            error = "Requester and CSR are required.";
             return;
         }
 
-        validationError = null;
-        DialogService.Close(new { Requested = true, CommonName = commonName, Algorithm = algorithm, Template = template });
+        error = null;
+        submitting = true;
+        CertificateRequestResult result;
+        try
+        {
+            result = await ApiClient.RequestCertificateAsync(requester.Trim(), csr.Trim(), template);
+        }
+        catch (Exception)
+        {
+            error = "The request could not be submitted. Check that the Portal API is running, then try again.";
+            return;
+        }
+        finally
+        {
+            submitting = false;
+        }
+
+        if (result.Status == "Rejected")
+        {
+            error = $"The request was rejected. {result.Reason}";
+            return;
+        }
+
+        DialogService.Close(result);
     }
 }

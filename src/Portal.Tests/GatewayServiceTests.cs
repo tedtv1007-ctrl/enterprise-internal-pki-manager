@@ -45,12 +45,12 @@ public class GatewayServiceTests
         var result = await service.RequestIssuanceAsync(request);
 
         // Assert
-        result.Should().NotBeNull();
-        result!.CommonName.Should().Be("issued-cert.example.com");
+        result.Outcome.Should().Be(IssuanceOutcome.Issued);
+        result.Certificate!.CommonName.Should().Be("issued-cert.example.com");
     }
 
     [Fact]
-    public async Task RequestIssuanceAsync_GatewayError_ReturnsNull()
+    public async Task RequestIssuanceAsync_GatewayError_ReportsUnavailable()
     {
         // Arrange
         var handler = new MockHttpMessageHandler(
@@ -69,11 +69,29 @@ public class GatewayServiceTests
         var result = await service.RequestIssuanceAsync(request);
 
         // Assert
-        result.Should().BeNull();
+        result.Outcome.Should().Be(IssuanceOutcome.Unavailable);
+        result.Certificate.Should().BeNull();
     }
 
     [Fact]
-    public async Task RequestIssuanceAsync_HttpException_ReturnsNull()
+    public async Task RequestIssuanceAsync_RequestRejected_ReportsRejectedWithReason()
+    {
+        var handler = new MockHttpMessageHandler(
+            new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+            {
+                Content = JsonContent.Create(new ApiError("RequestRejected", "The CSR is not valid."))
+            });
+        var httpClient = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:5001") };
+        var service = new GatewayService(httpClient, _loggerMock.Object);
+
+        var result = await service.RequestIssuanceAsync(new CertificateRequest { CSR = "bad", TemplateName = "WebServer" });
+
+        result.Outcome.Should().Be(IssuanceOutcome.Rejected);
+        result.Reason.Should().Be("The CSR is not valid.");
+    }
+
+    [Fact]
+    public async Task RequestIssuanceAsync_HttpException_ReportsUnavailable()
     {
         // Arrange
         var handler = new MockHttpMessageHandler(exception: new HttpRequestException("Connection refused"));
@@ -91,7 +109,8 @@ public class GatewayServiceTests
         var result = await service.RequestIssuanceAsync(request);
 
         // Assert
-        result.Should().BeNull();
+        result.Outcome.Should().Be(IssuanceOutcome.Unavailable);
+        result.Certificate.Should().BeNull();
     }
 
     [Fact]

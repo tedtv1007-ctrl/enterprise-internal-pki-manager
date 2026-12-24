@@ -4,7 +4,7 @@
 @inject PkiApiClient ApiClient
 @inject Radzen.DialogService DialogService
 @inject Radzen.NotificationService NotificationService
-@rendermode InteractiveAuto
+@rendermode InteractiveServer
 
 <PageTitle>Certificate Inventory</PageTitle>
 
@@ -14,16 +14,20 @@
             <RadzenIcon Icon="lock" Style="color: var(--rz-primary);" />
             <RadzenText TextStyle="TextStyle.H4" Style="margin: 0;">Certificate Inventory</RadzenText>
         </RadzenStack>
-        <RadzenButton data-testid="request-new-cert-btn" Text="Request New Cert" Icon="add" ButtonStyle="ButtonStyle.Primary" Click="@ShowRequestDialog" />
+        <RadzenButton data-testid="request-new-cert-btn" Text="Request New Cert" Icon="add" ButtonStyle="ButtonStyle.Primary" Disabled="@(!RendererInfo.IsInteractive)" Click="@ShowRequestDialog" />
     </RadzenStack>
 
     <RadzenCard Style="padding: 0;">
         <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Style="padding: 1rem;">
-            <RadzenText TextStyle="TextStyle.Body1" Style="margin: 0;">@(filteredCertificates?.Count() ?? 0) certificates</RadzenText>
+            <RadzenText TextStyle="TextStyle.Body1" Style="margin: 0;">@(loadFailed || certificates is null ? "" : $"{filteredCertificates!.Count()} certificates")</RadzenText>
             <RadzenTextBox @bind-Value="searchTerm" Placeholder="Search CN, Thumbprint..." Style="max-width: 320px;" Change="@OnSearchChanged" />
         </RadzenStack>
 
-        @if (filteredCertificates == null)
+        @if (loadFailed)
+        {
+            <Portal.UI.Client.Components.LoadError />
+        }
+        else if (filteredCertificates == null)
         {
             <div style="padding: 2rem; text-align: center;">
                 <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" />
@@ -101,6 +105,7 @@
 </RadzenStack>
 
 @code {
+    private bool loadFailed;
     private List<Certificate>? certificates;
     private string searchTerm = "";
 
@@ -109,21 +114,18 @@
                                  c.CommonName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ||
                                  c.Thumbprint.Contains(searchTerm, StringComparison.OrdinalIgnoreCase));
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => LoadCertificatesAsync();
+
+    private async Task LoadCertificatesAsync()
     {
         try
         {
             certificates = await ApiClient.GetCertificatesAsync();
+            loadFailed = false;
         }
         catch (Exception)
         {
-            certificates = new List<Certificate>
-            {
-                new Certificate { CommonName = "*.internal.enterprise.com", Status = "Active", Algorithm = "RSA", KeySize = 4096, NotAfter = DateTime.UtcNow.AddYears(1), Thumbprint = "A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q7R8S9T0", IsPQC = false },
-                new Certificate { CommonName = "vault.internal.enterprise.com", Status = "Active", Algorithm = "ML-KEM-768", KeySize = 3168, NotAfter = DateTime.UtcNow.AddMonths(6), Thumbprint = "PQC-DILITHIUM3-ABCDEF1234567890", IsPQC = true },
-                new Certificate { CommonName = "legacy-app.internal", Status = "Active", Algorithm = "RSA", KeySize = 2048, NotAfter = DateTime.UtcNow.AddDays(15), Thumbprint = "Z9Y8X7W6V5U4T3S2R1Q0P9O8N7M6L5K4", IsPQC = false },
-                new Certificate { CommonName = "old-intranet.internal", Status = "Expired", Algorithm = "RSA", KeySize = 1024, NotAfter = DateTime.UtcNow.AddDays(-5), Thumbprint = "E5F6A7B8C9D0E1F2A3B4C5D6E7F8A9B0", IsPQC = false }
-            };
+            loadFailed = true;
         }
     }
 
@@ -148,22 +150,19 @@
     private async Task ShowRequestDialog()
     {
         var result = await DialogService.OpenAsync<Portal.UI.Client.Components.Dialogs.CertificateRequestDialog>("Request New Certificate", new Dictionary<string, object?>(), new Radzen.DialogOptions { Width = "640px" });
-        if (result != null)
+        if (result is CertificateRequestResult request)
         {
+            var issued = request.Status == "Issued";
             NotificationService.Notify(new Radzen.NotificationMessage
             {
-                Severity = Radzen.NotificationSeverity.Success,
-                Summary = "Certificate Requested",
-                Detail = "Your certificate request has been submitted.",
-                Duration = 4000
+                Severity = issued ? Radzen.NotificationSeverity.Success : Radzen.NotificationSeverity.Warning,
+                Summary = issued ? "Certificate Issued" : "Request Pending",
+                Detail = issued
+                    ? "The certificate was issued and added to the inventory."
+                    : "The request was saved, but the CA has not issued a certificate.",
+                Duration = 6000
             });
-            // Refresh the certificate list
-            try
-            {
-                certificates = await ApiClient.GetCertificatesAsync();
-            }
-            catch { }
-            StateHasChanged();
+            await LoadCertificatesAsync();
         }
     }
 }

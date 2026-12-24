@@ -69,11 +69,11 @@ builder.Services.AddRateLimiter(options =>
 // Health checks
 builder.Services.AddHealthChecks();
 
-string gatewayUrl = builder.Configuration["Gateway:Url"] ?? "http://localhost:5001";
-builder.Services.AddHttpClient<EnterprisePKI.Portal.Services.GatewayService>(client => {
-    client.BaseAddress = new Uri(gatewayUrl);
+builder.Services.AddHttpClient<EnterprisePKI.Portal.Services.GatewayService>((services, client) => {
+    var configuration = services.GetRequiredService<IConfiguration>();
+    client.BaseAddress = new Uri(configuration["Gateway:Url"] ?? "http://localhost:5001");
 
-    var gatewayToken = builder.Configuration["Gateway:ServiceAuthToken"];
+    var gatewayToken = configuration["Gateway:ServiceAuthToken"];
     if (!string.IsNullOrWhiteSpace(gatewayToken))
     {
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", gatewayToken);

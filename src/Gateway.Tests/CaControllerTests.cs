@@ -206,4 +206,35 @@ public class CaControllerTests
         var error = objectResult.Value.Should().BeOfType<ApiError>().Subject;
         error.Error.Should().Be("InternalError");
     }
+
+    [Theory]
+    [InlineData(true, 422, "RequestRejected")]
+    [InlineData(false, 502, "CaUnavailable")]
+    public async Task Issue_NoCertificateObtained_ReturnsDistinctError(bool rejected, int status, string code)
+    {
+        Exception failure = rejected
+            ? new CertificateRequestRejectedException("bad csr")
+            : new CertificateAuthorityUnavailableException("no ca");
+        var ca = new Mock<ICertificateAuthority>();
+        ca.Setup(s => s.IssueCertificateAsync(It.IsAny<string>(), It.IsAny<string>())).ThrowsAsync(failure);
+        var controller = new CaController(ca.Object, CreateAllowThrottle().Object, NullLogger);
+
+        var result = await controller.Issue(new CaController.IssueRequest { Csr = "csr", TemplateName = "WebServer" });
+
+        var objectResult = result.Should().BeAssignableTo<ObjectResult>().Subject;
+        objectResult.StatusCode.Should().Be(status);
+        objectResult.Value.Should().BeOfType<ApiError>().Subject.Error.Should().Be(code);
+    }
+
+    [Fact]
+    public async Task Revoke_NotSupported_ReturnsNotImplemented()
+    {
+        var ca = new Mock<ICertificateAuthority>();
+        ca.Setup(s => s.RevokeCertificateAsync(It.IsAny<string>(), It.IsAny<int>())).ThrowsAsync(new NotSupportedException());
+        var controller = new CaController(ca.Object, CreateAllowThrottle().Object, NullLogger);
+
+        var result = await controller.Revoke(new CaController.RevokeRequest { SerialNumber = "SN-1", Reason = 1 });
+
+        result.Should().BeAssignableTo<ObjectResult>().Subject.StatusCode.Should().Be(501);
+    }
 }

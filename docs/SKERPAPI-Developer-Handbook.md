@@ -193,7 +193,7 @@ Gateway/
 - Gateway 是 **無狀態** 服務（無資料庫）
 - 與 ADCS 的整合細節完全封裝於 `AdcsGatewayService`
 - 速率限制在控制器層處理，不依賴外部快取（in-memory）
-- 如果 Windows Agent 不可用，自動降級為 Mock 模式（避免開發阻塞）
+- 如果 Windows Agent 不可用，回傳 502 錯誤，絕不產生假憑證
 
 **可替換後端**：透過 `ICertificateAuthority` 接口，未來可切換至：
 - Microsoft ADCS（當前）
