@@ -14,14 +14,6 @@ namespace EnterprisePKI.Portal.Controllers
     [Produces("application/json")]
     public class DeploymentsController : ControllerBase
     {
-        private static readonly HashSet<string> AllowedStatuses = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "Pending",
-            "InProgress",
-            "Completed",
-            "Failed"
-        };
-
         private readonly IConfiguration _configuration;
         private readonly string _connectionString;
         private readonly IDataProtectorFacade _protector;
@@ -88,62 +80,6 @@ namespace EnterprisePKI.Portal.Controllers
             return Ok(DeploymentJobSecretMapper.ForUiList(job));
         }
 
-        [HttpGet("jobs/{hostname}")]
-        [ProducesResponseType(typeof(IEnumerable<DeploymentJob>), StatusCodes.Status200OK)]
-        [ProducesResponseType(typeof(ApiError), StatusCodes.Status400BadRequest)]
-        public async Task<IActionResult> GetPendingJobs(string hostname)
-        {
-            if (string.IsNullOrWhiteSpace(hostname))
-            {
-                return BadRequest(new ApiError("ValidationError", "hostname is required."));
-            }
-
-            using var db = CreateConnection();
-            var jobs = await db.QueryAsync<DeploymentJob>(
-                "SELECT * FROM DeploymentJobs WHERE TargetHostname = @Hostname AND Status = 'Pending'",
-                new { Hostname = hostname });
-
-            var collectorJobs = jobs.Select(job => DeploymentJobSecretMapper.ForCollector(job, _protector));
-            _logger.LogInformation("Returned {Count} pending deployment jobs for host {Hostname}", collectorJobs.Count(), hostname);
-            
-            return Ok(collectorJobs);
-        }
-
-        [HttpPost("jobs/{id}/status")]
-        [ProducesResponseType(StatusCodes.Status200OK)]
-        [ProducesResponseType(typeof(ApiError), StatusCodes.Status400BadRequest)]
-        [ProducesResponseType(typeof(ApiError), StatusCodes.Status404NotFound)]
-        public async Task<IActionResult> UpdateJobStatus(Guid id, [FromBody] DeploymentStatusUpdate update)
-        {
-            if (!AllowedStatuses.Contains(update.Status))
-            {
-                return BadRequest(new ApiError("ValidationError", "Invalid deployment status value."));
-            }
-
-            using var db = CreateConnection();
-            var sql = @"UPDATE DeploymentJobs 
-                        SET Status = @Status, ErrorMessage = @ErrorMessage, CompletedAt = @CompletedAt 
-                        WHERE Id = @Id";
-            
-            var completedAt = update.Status == "Completed" ? DateTime.UtcNow : (DateTime?)null;
-            
-            var rows = await db.ExecuteAsync(sql, new {
-                Id = id, 
-                Status = update.Status, 
-                ErrorMessage = update.ErrorMessage,
-                CompletedAt = completedAt
-            });
-
-            if (rows == 0)
-            {
-                return NotFound(new ApiError("NotFound", $"Deployment job {id} was not found."));
-            }
-
-            _logger.LogInformation("PKI_AUDIT: Deployment job {JobId} status updated to {Status}", id, update.Status);
-
-            return Ok();
-        }
-
         [HttpPost("jobs")]
         [HttpPost("create")]
         [ProducesResponseType(typeof(DeploymentJob), StatusCodes.Status201Created)]
@@ -155,12 +91,23 @@ namespace EnterprisePKI.Portal.Controllers
                 return BadRequest(new ApiError("ValidationError", "CertificateId, TargetHostname, and StoreLocation are required."));
             }
 
+            using var db = CreateConnection();
+            var thumbprint = await db.QueryFirstOrDefaultAsync<string>("SELECT Thumbprint FROM Certificates WHERE Id = @CertificateId", new { job.CertificateId });
+            if (thumbprint is null)
+            {
+                return BadRequest(new ApiError("ValidationError", $"Certificate {job.CertificateId} was not found."));
+            }
+
+            if (!string.IsNullOrWhiteSpace(job.PfxData) && PfxValidator.FindProblem(job.PfxData, job.PfxPassword, thumbprint) is { } problem)
+            {
+                return BadRequest(new ApiError("ValidationError", problem));
+            }
+
             job.Id = Guid.NewGuid();
             job.CreatedAt = DateTime.UtcNow;
             job.Status = "Pending";
             var securedJob = DeploymentJobSecretMapper.ForStorage(job, _protector);
 
-            using var db = CreateConnection();
             var sql = @"INSERT INTO DeploymentJobs (Id, CertificateId, TargetHostname, StoreLocation, Status, PfxData, PfxPassword, CreatedAt)
                         VALUES (@Id, @CertificateId, @TargetHostname, @StoreLocation, @Status, @PfxData, @PfxPassword, @CreatedAt)";
             
@@ -173,11 +120,5 @@ namespace EnterprisePKI.Portal.Controllers
             var safeJob = DeploymentJobSecretMapper.ForUiList(job);
             return CreatedAtAction(nameof(GetJobById), new { id = job.Id }, safeJob);
         }
-    }
-
-    public class DeploymentStatusUpdate
-    {
-        public string Status { get; set; } = string.Empty;
-        public string? ErrorMessage { get; set; }
     }
 }

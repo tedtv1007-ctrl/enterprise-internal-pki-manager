@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (breaking: every Collector needs its own token)
+- Each Collector has its own token and only sees and updates jobs for its own host. Before, any Collector could read every host's PFX and password
+- The management token can no longer read deployment secrets, and agent tokens cannot use the management API
+- Rate limits are counted per agent instead of per IP address
+- A deployment job is refused unless its PFX holds the selected certificate and its private key
+
+### Upgrading
+1. Run `src/Portal/Schema/migrations/001-agent-tokens.sql` on the existing database
+2. For each host: `POST /api/agents/{hostname}/token`, then set `Portal:AgentToken` in that Collector's settings (it replaces `Portal:ApiAuthToken`)
+3. Upgrade Portal and Collectors together: `/api/certificates/discovery`, `/api/deployments/jobs/{hostname}` and `/api/deployments/jobs/{id}/status` moved to `/api/agent`
+
+### Added
+- Collectors send a heartbeat every minute, so running agents show as online
+- Certificates past their end date are reported as `Expired`
+
+### Fixed (truthful results)
+- Gateway no longer returns a made-up certificate when the CA is missing, unreachable or refuses; it returns 422 (rejected) or 502 (unavailable)
+- Gateway validates the CSR, stores the real issued certificate, and checks that it matches the CSR's key
+- Revocation returns 501 instead of claiming success; it is not implemented
+- WindowsAgent returns 501 instead of a fake certificate; ADCS submission is not implemented
+- Portal records refused requests as `Rejected`, with the reason
+- Portal UI submits certificate requests (it only showed a success message) and takes a CSR instead of a common name and algorithm
+- Portal UI shows an error when the API fails, instead of hard-coded sample data
+- Portal UI stopped responding from the second visit on, because the WebAssembly runtime failed to start; pages now use server rendering
+- Solution builds again: packages with known vulnerabilities upgraded, WindowsAgent and Portal.UI added to the solution
+- Gateway has a development service token, so Portal and Gateway work together with default settings
+
+### Removed
+- Placeholder page `/certificates/new`
+
 ### Added
 - Security headers middleware (X-Content-Type-Options, X-Frame-Options, CSP, Referrer-Policy, Permissions-Policy) on Portal and Gateway
 - HSTS (HTTP Strict Transport Security) enforcement on Portal and Gateway

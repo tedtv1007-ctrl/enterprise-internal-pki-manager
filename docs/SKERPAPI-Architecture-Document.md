@@ -233,7 +233,7 @@ dotnet build EnterprisePKI.sln -c Release
 {
   "Portal": {
     "Url": "http://localhost:5069",
-    "ApiAuthToken": "your-portal-bearer-token-min-32-chars"
+    "AgentToken": "由 POST /api/agents/{hostname}/token 發行"
   }
 }
 ```
@@ -358,11 +358,11 @@ Client → POST /api/certificates/request
 
 ```
 部署流程：
-1. 管理員建立 DeploymentJob → Status=Pending
+1. 管理員建立 DeploymentJob → Status=Pending（PFX 必須包含指定的憑證及其私鑰）
 2. PFX 資料透過 DeploymentJobSecretMapper 加密後存入 DB
-3. Collector 輪詢 GET /api/deployments/jobs/{hostname} 取得待辦作業
+3. Collector 輪詢 GET /api/agent/jobs 取得待辦作業
 4. Collector 執行部署（將 PFX 安裝至目標憑證庫）
-5. Collector POST /api/deployments/jobs/{id}/status 更新狀態
+5. Collector POST /api/agent/jobs/{id}/status 更新狀態
 6. 若失敗，ErrorMessage 記錄失敗原因
 ```
 
@@ -380,7 +380,7 @@ Client → POST /api/certificates/request
 
 - 列出所有已登記的 Endpoint（含最後心跳時間）
 - `Online` 狀態 = `LastHeartbeat > UTC - 5 minutes`
-- Collector 定期呼叫 Portal 更新 LastHeartbeat
+- Collector 每分鐘呼叫 `POST /api/agent/heartbeat` 更新 LastHeartbeat
 
 ##### 3.1.4 儀表板統計（Dashboard）
 
@@ -438,7 +438,7 @@ Gateway 是 Portal 與 ADCS 之間的唯一通道，實作以下職責：
 
 1. **驗證請求**：確認來自 Portal 的 Bearer Token 合法
 2. **速率限制**：防止 CA 被超載（30 req/60s）
-3. **代理轉發**：將 CSR 轉發至 Windows Agent（或本地 mock）
+3. **代理轉發**：驗證 CSR 後轉發至 Windows Agent
 4. **回應標準化**：將 ADCS 回應轉換為統一 Certificate 物件
 
 #### ADCS 代理邏輯（AdcsGatewayService）
@@ -447,10 +447,11 @@ Gateway 是 Portal 與 ADCS 之間的唯一通道，實作以下職責：
 // 決策邏輯
 if (AdcsProxy:Url 已設定) {
     POST {proxy_url}/api/adcs/submit  // 轉發給 Windows Agent
-    return 解析後的 Certificate
-} else {
-    return Mock Certificate  // 開發/測試用
+    return 解析後的 Certificate     // 內容一律讀自實際簽發的憑證，且公鑰必須與 CSR 相符
 }
+// 絕不產生假憑證：
+//   CSR 無效或 CA 拒絕            → 422 RequestRejected（Portal 記為 Rejected）
+//   未設定 Proxy、連線失敗或回應無效 → 502 CaUnavailable（Portal 維持 Pending）
 ```
 
 **輸入 CSR 格式**：PEM 格式（`-----BEGIN CERTIFICATE REQUEST-----`）  
@@ -483,11 +484,11 @@ Collector 以背景服務形式執行，每 ~60 分鐘完成一個完整循環�
    │
    ▼
 2. ReportingService.ReportDiscoveryAsync(discoveries)
-   └─ POST /api/certificates/discovery → Portal
+   └─ POST /api/agent/discovery → Portal
    │
    ▼
-3. ReportingService.GetPendingJobsAsync(hostname)
-   └─ GET /api/deployments/jobs/{hostname} → Portal
+3. ReportingService.GetPendingJobsAsync()
+   └─ GET /api/agent/jobs → Portal
    │
    ▼
 4. For each pending job:
@@ -497,7 +498,7 @@ Collector 以背景服務形式執行，每 ~60 分鐘完成一個完整循環�
    │
    ▼
 5. ReportingService.UpdateJobStatusAsync(jobId, status)
-   └─ POST /api/deployments/jobs/{id}/status → Portal
+   └─ POST /api/agent/jobs/{id}/status → Portal
    │
    ▼
 [Wait 60 min] → [Repeat]
@@ -706,41 +707,6 @@ var result = await _pkiApiClient.GetCertificatesAsync(page: 1, pageSize: 20);
 
 ---
 
-#### POST /api/certificates/discovery
-
-Collector 代理程式回報探索到的憑證。
-
-**請求 Body**:
-```json
-{
-  "agentHostname": "WIN-SERVER-01",
-  "discoveries": [
-    {
-      "thumbprint": "A1B2C3...",
-      "commonName": "CN=web01.internal.corp",
-      "notBefore": "2025-01-01T00:00:00Z",
-      "notAfter": "2026-01-01T00:00:00Z",
-      "storeName": "My",
-      "storeLocation": "LocalMachine"
-    }
-  ]
-}
-```
-
-**成功回應** `200 OK`:
-```json
-{ "message": "Discovery report processed. 5 certificates updated." }
-```
-
-**驗證失敗** `400 Bad Request`:
-```json
-{
-  "errorCode": "VALIDATION_ERROR",
-  "message": "AgentHostname is required."
-}
-```
-
----
 
 #### POST /api/certificates/request
 
@@ -796,43 +762,29 @@ Collector 代理程式回報探索到的憑證。
 
 ---
 
-#### GET /api/deployments/jobs/{hostname}
 
-Collector 呼叫此端點取得指定主機的待執行作業。
+#### Collector 專用 API（/api/agent）
 
-**路徑參數**: `hostname` (string)
+**認證**: `Authorization: Bearer {該主機的 Agent Token}`。主機名稱一律取自 token，因此 Collector 只能存取自己的工作；管理用的 `Portal:ApiAuthToken` 不能呼叫這些端點，Agent Token 也不能呼叫管理 API。
 
-**成功回應** `200 OK`:
-```json
-[
-  {
-    "id": "...",
-    "targetHostname": "WIN-SERVER-01",
-    "storeLocation": "My/LocalMachine",
-    "status": "Pending",
-    "pfxData": "<Base64-encoded-PFX>",
-    "pfxPassword": "pfx-pass"
-  }
-]
-```
-
-**此端點的 pfxData 已解密**（`DeploymentJobSecretMapper.ForCollector()`）。
+| 端點 | 用途 |
+|------|------|
+| `POST /api/agent/heartbeat` | 更新心跳（Collector 每分鐘呼叫一次） |
+| `POST /api/agent/discovery` | 回報本機憑證；若 `hostname` 與 token 不符則回 403 |
+| `GET /api/agent/jobs` | 取得本機待執行的作業，含已解密的 `pfxData` 與 `pfxPassword` |
+| `POST /api/agent/jobs/{id}/status` | 更新本機未完成的作業：`InProgress`、`Completed` 或 `Failed` |
 
 ---
 
-#### POST /api/deployments/jobs/{id}/status
+#### POST /api/agents/{hostname}/token
 
-更新部署作業狀態。
+為主機發行 Agent Token（管理 API）。token 只會顯示這一次，資料庫僅保存雜湊值；重新發行會使舊 token 立即失效。
 
-**請求 Body**:
-```json
-{
-  "status": "Completed",
-  "errorMessage": null
-}
+```bash
+curl -X POST https://portal.example/api/agents/WIN-SERVER-01/token -H "Authorization: Bearer $PORTAL_TOKEN"
 ```
 
-**Status 可選值**: `Pending` | `InProgress` | `Completed` | `Failed`
+`DELETE /api/agents/{hostname}/token` 可撤銷 token。
 
 ---
 
@@ -850,14 +802,14 @@ Collector 呼叫此端點取得指定主機的待執行作業。
       "ipAddress": "192.168.1.101",
       "type": "Windows",
       "lastHeartbeat": "2026-04-30T09:55:00Z",
-      "isOnline": true
+      "status": "Online"
     }
   ],
   "totalCount": 5
 }
 ```
 
-**`isOnline` 計算**: `LastHeartbeat > NOW() - 5 minutes`
+**`status` 計算**: `Online` = `LastHeartbeat > NOW() - 5 minutes`
 
 ---
 
@@ -930,6 +882,8 @@ X-Client-Id: portal-service-01
 #### POST /api/ca/revoke
 
 撤銷憑證。
+
+> ⚠️ **尚未實作**：目前一律回傳 `501 NotImplemented`，憑證不會被撤銷。以下為預定的 API 格式。
 
 **請求 Body**:
 ```json
@@ -1171,7 +1125,7 @@ public class PaginatedResult<T>
   },
   "Portal": {
     "Url": "http://localhost:5069",
-    "ApiAuthToken": "replace-with-long-random-token"
+    "AgentToken": "由 POST /api/agents/{hostname}/token 發行"
   }
 }
 ```
@@ -1342,11 +1296,11 @@ dotnet test src/Integration.Tests/Integration.Tests.csproj
 
 ---
 
-### Q2: Gateway 回傳 Mock 憑證
+### Q2: 憑證申請一直停在 Pending
 
-**原因**：`AdcsProxy:Url` 未設定，Gateway 會自動回退至 mock 模式。
+**原因**：Gateway 無法從 CA 取得憑證（`AdcsProxy:Url` 未設定、Windows Agent 無法連線，或兩邊的 `Gateway:ServiceAuthToken` 不一致）。Windows Agent 的 ADCS 提交功能尚未實作，目前一律回傳 501。Pending 的申請不會自動重送。
 
-**解決**：在 Gateway 的 appsettings 設定 Windows Agent URL：
+**解決**：查看 Gateway 記錄確認原因，並在 Gateway 的 appsettings 設定 Windows Agent URL：
 
 ```json
 {

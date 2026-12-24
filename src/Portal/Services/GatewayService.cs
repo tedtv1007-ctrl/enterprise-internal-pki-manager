@@ -6,6 +6,10 @@ using EnterprisePKI.Shared.Models;
 
 namespace EnterprisePKI.Portal.Services
 {
+    public enum IssuanceOutcome { Issued, Rejected, Unavailable }
+
+    public record IssuanceResult(IssuanceOutcome Outcome, Certificate? Certificate = null, string? Reason = null);
+
     public class GatewayService
     {
         private readonly HttpClient _httpClient;
@@ -17,7 +21,7 @@ namespace EnterprisePKI.Portal.Services
             _logger = logger;
         }
 
-        public async Task<Certificate?> RequestIssuanceAsync(CertificateRequest request)
+        public async Task<IssuanceResult> RequestIssuanceAsync(CertificateRequest request)
         {
             try
             {
@@ -31,16 +35,22 @@ namespace EnterprisePKI.Portal.Services
                 if (response.IsSuccessStatusCode)
                 {
                     var cert = await response.Content.ReadFromJsonAsync<Certificate>();
-                    return cert;
+                    if (cert != null) return new IssuanceResult(IssuanceOutcome.Issued, cert);
                 }
                 
+                if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity)
+                {
+                    var error = await response.Content.ReadFromJsonAsync<ApiError>();
+                    return new IssuanceResult(IssuanceOutcome.Rejected, Reason: error?.Message);
+                }
+
                 _logger.LogError("Gateway returned error: {Status}", response.StatusCode);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error calling Gateway");
             }
-            return null;
+            return new IssuanceResult(IssuanceOutcome.Unavailable);
         }
     }
 }

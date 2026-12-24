@@ -26,6 +26,8 @@ namespace EnterprisePKI.Gateway.Controllers
         [ProducesResponseType(typeof(Certificate), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiError), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(typeof(ApiError), StatusCodes.Status429TooManyRequests)]
+        [ProducesResponseType(typeof(ApiError), StatusCodes.Status422UnprocessableEntity)]
+        [ProducesResponseType(typeof(ApiError), StatusCodes.Status502BadGateway)]
         [ProducesResponseType(typeof(ApiError), StatusCodes.Status500InternalServerError)]
         public async Task<IActionResult> Issue([FromBody] IssueRequest request)
         {
@@ -58,8 +60,20 @@ namespace EnterprisePKI.Gateway.Controllers
 
                 return Ok(cert);
             }
-            catch (Exception)
+            catch (CertificateRequestRejectedException ex)
             {
+                _logger.LogWarning(ex, "PKI_AUDIT: Certificate request rejected — Template={Template}", request.TemplateName);
+                return UnprocessableEntity(new ApiError("RequestRejected", ex.Message));
+            }
+            catch (CertificateAuthorityUnavailableException ex)
+            {
+                _logger.LogError(ex, "Certificate authority unavailable");
+                return StatusCode(StatusCodes.Status502BadGateway,
+                    new ApiError("CaUnavailable", "The certificate authority is unavailable. No certificate was issued."));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unexpected error while issuing a certificate");
                 return StatusCode(500, new ApiError("InternalError", "An internal error occurred while processing the certificate request."));
             }
         }
@@ -74,6 +88,7 @@ namespace EnterprisePKI.Gateway.Controllers
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiError), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(typeof(ApiError), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ApiError), StatusCodes.Status501NotImplemented)]
         [ProducesResponseType(typeof(ApiError), StatusCodes.Status500InternalServerError)]
         public async Task<IActionResult> Revoke([FromBody] RevokeRequest request)
         {
@@ -93,6 +108,11 @@ namespace EnterprisePKI.Gateway.Controllers
                     request.SerialNumber, request.Reason, principal);
 
                 return Ok(new { SerialNumber = request.SerialNumber, Status = "Revoked" });
+            }
+            catch (NotSupportedException)
+            {
+                return StatusCode(StatusCodes.Status501NotImplemented,
+                    new ApiError("NotImplemented", "Revocation is not implemented. The certificate was NOT revoked."));
             }
             catch (Exception)
             {

@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS Endpoints (
     Hostname VARCHAR(255) NOT NULL,
     IPAddress VARCHAR(64),
     Type VARCHAR(64) NOT NULL,
-    LastHeartbeat TIMESTAMP WITH TIME ZONE
+    LastHeartbeat TIMESTAMP WITH TIME ZONE,
+    TokenHash CHAR(64) -- SHA-256 of the Collector's token; NULL if it has none
 );
 
 CREATE TABLE IF NOT EXISTS CertificateDeployments (
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS DeploymentJobs (
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_certificates_not_after ON Certificates(NotAfter);
 CREATE INDEX IF NOT EXISTS idx_certificates_thumbprint ON Certificates(Thumbprint);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_endpoints_hostname ON Endpoints(LOWER(Hostname));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_endpoints_token_hash ON Endpoints(TokenHash);
 
 -- ============================================================
 -- Seed Data for Demo / Testing

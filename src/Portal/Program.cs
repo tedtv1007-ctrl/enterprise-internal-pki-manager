@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using EnterprisePKI.Portal;
 using EnterprisePKI.Portal.Security;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.RateLimiting;
@@ -19,7 +20,10 @@ builder.Services.AddAuthentication("PortalApiBearer")
         "PortalApiBearer",
         _ => { });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorizationBuilder()
+    // [Authorize] on its own means the management API, which agents must not reach.
+    .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireClaim("scope", "portal.api").Build())
+    .AddPolicy("Agent", policy => policy.RequireClaim("scope", "portal.agent"));
 builder.Services.AddDataProtection();
 builder.Services.AddSingleton<IDataProtectorFacade>(sp =>
 {
@@ -69,11 +73,11 @@ builder.Services.AddRateLimiter(options =>
 // Health checks
 builder.Services.AddHealthChecks();
 
-string gatewayUrl = builder.Configuration["Gateway:Url"] ?? "http://localhost:5001";
-builder.Services.AddHttpClient<EnterprisePKI.Portal.Services.GatewayService>(client => {
-    client.BaseAddress = new Uri(gatewayUrl);
+builder.Services.AddHttpClient<EnterprisePKI.Portal.Services.GatewayService>((services, client) => {
+    var configuration = services.GetRequiredService<IConfiguration>();
+    client.BaseAddress = new Uri(configuration["Gateway:Url"] ?? "http://localhost:5001");
 
-    var gatewayToken = builder.Configuration["Gateway:ServiceAuthToken"];
+    var gatewayToken = configuration["Gateway:ServiceAuthToken"];
     if (!string.IsNullOrWhiteSpace(gatewayToken))
     {
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", gatewayToken);
@@ -161,9 +165,10 @@ app.UseHttpsRedirection();
 
 app.UseRouting();
 
-app.UseRateLimiter();
-
 app.UseAuthentication();
+
+// After authentication, so that each agent is counted on its own instead of by IP address.
+app.UseRateLimiter();
 
 app.UseAuthorization();
 

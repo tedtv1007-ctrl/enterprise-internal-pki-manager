@@ -2,7 +2,7 @@
 @using Portal.UI.Client.Services
 @using EnterprisePKI.Shared.Models
 @inject PkiApiClient ApiClient
-@rendermode InteractiveAuto
+@rendermode InteractiveServer
 
 <PageTitle>Agent Management</PageTitle>
 
@@ -21,7 +21,11 @@
         }
     </RadzenStack>
 
-    @if (agents == null)
+    @if (loadFailed)
+    {
+        <Portal.UI.Client.Components.LoadError />
+    }
+    else if (agents == null)
     {
         <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" />
     }
@@ -80,6 +84,7 @@
 </RadzenStack>
 
 @code {
+    private bool loadFailed;
     private List<Agent>? agents;
 
     protected override async Task OnInitializedAsync()
@@ -90,14 +95,7 @@
         }
         catch (Exception)
         {
-            agents = new List<Agent>
-            {
-                new Agent { Hostname = "WIN-COLLECTOR-01", IPAddress = "10.0.5.120", Type = "Windows", LastHeartbeat = DateTime.UtcNow.AddSeconds(-45), Status = "Online" },
-                new Agent { Hostname = "LINUX-NODE-04", IPAddress = "10.0.5.142", Type = "Linux", LastHeartbeat = DateTime.UtcNow.AddMinutes(-12), Status = "Offline" },
-                new Agent { Hostname = "WIN-IIS-PROD-02", IPAddress = "10.0.10.55", Type = "Windows", LastHeartbeat = DateTime.UtcNow.AddMinutes(-2), Status = "Online" },
-                new Agent { Hostname = "K8S-WORKER-07", IPAddress = "10.0.20.77", Type = "Linux", LastHeartbeat = DateTime.UtcNow.AddMinutes(-1), Status = "Online" },
-                new Agent { Hostname = "F5-LB-EDGE-01", IPAddress = "10.0.1.10", Type = "F5", LastHeartbeat = DateTime.UtcNow.AddSeconds(-45), Status = "Online" }
-            };
+            loadFailed = true;
         }
     }
 

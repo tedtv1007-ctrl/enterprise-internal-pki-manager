@@ -20,6 +20,22 @@ namespace EnterprisePKI.Collector.Services
             _logger = logger;
         }
 
+        public async Task SendHeartbeatAsync()
+        {
+            try
+            {
+                using var response = await _httpClient.PostAsync("api/agent/heartbeat", null);
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogError("The Portal refused the heartbeat. Status: {Status}", response.StatusCode);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error while sending the heartbeat.");
+            }
+        }
+
         public async Task ReportDiscoveryAsync(DiscoveryReport report)
         {
             try
@@ -31,7 +47,7 @@ namespace EnterprisePKI.Collector.Services
                 string payload = JsonSerializer.Serialize(report, s_jsonOptions);
                 _logger.LogInformation("Discovery payload: {Payload}", payload);
 
-                var response = await _httpClient.PostAsJsonAsync("api/certificates/discovery", report);
+                var response = await _httpClient.PostAsJsonAsync("api/agent/discovery", report);
                 
                 if (response.IsSuccessStatusCode)
                 {
@@ -74,15 +90,17 @@ namespace EnterprisePKI.Collector.Services
             return null;
         }
 
-        public async Task<IEnumerable<DeploymentJob>> GetPendingJobsAsync(string hostname)
+        public async Task<IEnumerable<DeploymentJob>> GetPendingJobsAsync()
         {
             try
             {
-                var response = await _httpClient.GetAsync($"api/deployments/jobs/{hostname}");
+                var response = await _httpClient.GetAsync("api/agent/jobs");
                 if (response.IsSuccessStatusCode)
                 {
                     return await response.Content.ReadFromJsonAsync<IEnumerable<DeploymentJob>>() ?? new List<DeploymentJob>();
                 }
+
+                _logger.LogError("The Portal refused the request for deployment jobs. Status: {Status}", response.StatusCode);
             }
             catch (Exception ex)
             {
@@ -96,7 +114,11 @@ namespace EnterprisePKI.Collector.Services
             try
             {
                 var update = new { Status = status, ErrorMessage = error };
-                await _httpClient.PostAsJsonAsync($"api/deployments/jobs/{jobId}/status", update);
+                using var response = await _httpClient.PostAsJsonAsync($"api/agent/jobs/{jobId}/status", update);
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogError("The Portal refused status {JobStatus} for job {JobId}. Status: {Status}", status, jobId, response.StatusCode);
+                }
             }
             catch (Exception ex)
             {

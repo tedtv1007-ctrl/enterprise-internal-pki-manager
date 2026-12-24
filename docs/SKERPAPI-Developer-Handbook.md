@@ -193,7 +193,7 @@ Gateway/
 - Gateway 是 **無狀態** 服務（無資料庫）
 - 與 ADCS 的整合細節完全封裝於 `AdcsGatewayService`
 - 速率限制在控制器層處理，不依賴外部快取（in-memory）
-- 如果 Windows Agent 不可用，自動降級為 Mock 模式（避免開發阻塞）
+- 如果 Windows Agent 不可用，回傳 502 錯誤，絕不產生假憑證
 
 **可替換後端**：透過 `ICertificateAuthority` 接口，未來可切換至：
 - Microsoft ADCS（當前）
@@ -307,7 +307,7 @@ Portal.UI/
 ┌────────────────────────────────────────────────────────────────┐
 │  Layer 2: Service-to-Service Authentication                     │
 │  - Static Bearer Tokens (高熵隨機字串)                         │
-│  - Portal ↔ Collector: Portal:ApiAuthToken                     │
+│  - Portal ↔ Collector: 每台主機專屬 Token                     │
 │  - Portal ↔ Gateway: Gateway:ServiceAuthToken                  │
 │  - Portal.UI ↔ Portal: PortalApi:AuthToken                     │
 └────────────────────────────────────────────────────────────────┘
@@ -436,6 +436,7 @@ Portal.UI/
 │      IPAddress        VARCHAR(64)                                 │
 │      Type             VARCHAR(64) NOT NULL                        │
 │      LastHeartbeat    TIMESTAMPTZ                                 │
+│      TokenHash        CHAR(64) UNIQUE                             │
 └────────────────────┬──────────────────────────────────────────────┘
                      │ M:N
           ┌──────────┴──────────────┐
@@ -472,7 +473,7 @@ Portal.UI/
 | Portal → Gateway | HTTP/HTTPS + Bearer + Scope | `Gateway:ServiceAuthToken` | 單向 |
 | Gateway → WindowsAgent | HTTP（內網） | 無（網路隔離） | 單向 |
 | WindowsAgent → ADCS | DCOM/RPC | Windows Kerberos | 單向 |
-| Collector → Portal | HTTP/HTTPS + Bearer | `Portal:ApiAuthToken` | 單向 |
+| Collector → Portal | HTTP/HTTPS + Bearer | `Portal:AgentToken`（每台主機不同） | 單向 |
 
 ### 6.2 ADCS 整合流程
 
@@ -506,7 +507,7 @@ Collector           Portal              WindowsAgent(target)
     │──POST /discovery─▶│                        │
     │◀──200 OK──────────│                        │
     │                   │                        │
-    │──GET /jobs/{host}▶│                        │
+    │──GET /agent/jobs─▶│                        │
     │◀──List<Job>───────│                        │
     │                   │                        │
     │──Install PFX────────────────────────────────▶ (X509Store.Add)
@@ -864,7 +865,7 @@ services.AddRateLimiter(options =>
 
 Collector 天生支援水平擴展：
 - 每個主機部署一個獨立 Collector 實例
-- 透過 `hostname` 識別（`GET /api/deployments/jobs/{hostname}`）
+- 透過專屬的 Agent Token 識別主機（`GET /api/agent/jobs`）
 - 無共享狀態，無需協調機制
 
 ### 9.3 未來整合擴展點

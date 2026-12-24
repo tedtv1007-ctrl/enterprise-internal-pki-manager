@@ -1,18 +1,16 @@
-using System;
-using System.Net.Http;
-using System.Net.Http.Json;
-using System.Threading.Tasks;
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using EnterprisePKI.Shared.Interfaces;
 using EnterprisePKI.Shared.Models;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
+using X509CertificateRequest = System.Security.Cryptography.X509Certificates.CertificateRequest;
 
 namespace EnterprisePKI.Gateway.Services
 {
     /// <summary>
-    /// Prototype service for ADCS interaction.
-    /// In a real Windows environment, this would use CERTCLILib or CertRequest COM interfaces.
-    /// On Linux, this might proxy to a Windows worker or use Web Services (CES).
+    /// Submits CSRs to ADCS through the Windows Agent. Every failure is reported by an exception:
+    /// this service never makes up a certificate.
     /// </summary>
     public class AdcsGatewayService : ICertificateAuthority
     {
@@ -29,73 +27,120 @@ namespace EnterprisePKI.Gateway.Services
 
         public async Task<Certificate> IssueCertificateAsync(string csr, string templateName)
         {
-            if (!string.IsNullOrEmpty(_proxyUrl))
+            var requestedKey = ReadCsrPublicKey(csr);
+
+            if (string.IsNullOrWhiteSpace(_proxyUrl))
             {
-                _logger.LogInformation("Forwarding CSR to Windows Proxy at {Url}", _proxyUrl);
-                
-                var response = await _httpClient.PostAsJsonAsync($"{_proxyUrl}/api/adcs/submit", new {
+                throw new CertificateAuthorityUnavailableException("AdcsProxy:Url is not configured.");
+            }
+
+            var issued = await SubmitToProxyAsync(csr, templateName);
+            return ToCertificate(issued, requestedKey);
+        }
+
+        public Task<bool> RevokeCertificateAsync(string serialNumber, int reason)
+        {
+            // The Windows Agent has no revocation endpoint yet, so nothing can be revoked at the CA.
+            throw new NotSupportedException("Certificate revocation is not implemented.");
+        }
+
+        private static byte[] ReadCsrPublicKey(string csr)
+        {
+            try
+            {
+                // Also verifies the CSR's signature, i.e. that the requester holds the private key.
+                return X509CertificateRequest.LoadSigningRequestPem(csr, HashAlgorithmName.SHA256)
+                    .PublicKey.ExportSubjectPublicKeyInfo();
+            }
+            catch (Exception ex) when (ex is ArgumentException or CryptographicException or NotSupportedException)
+            {
+                throw new CertificateRequestRejectedException("The CSR is not a valid PEM-encoded PKCS#10 request.", ex);
+            }
+        }
+
+        private async Task<string?> SubmitToProxyAsync(string csr, string templateName)
+        {
+            _logger.LogInformation("Forwarding CSR to Windows Proxy at {Url}", _proxyUrl);
+            try
+            {
+                using var response = await _httpClient.PostAsJsonAsync($"{_proxyUrl.TrimEnd('/')}/api/adcs/submit", new
+                {
                     Csr = csr,
                     Template = templateName,
                     CaConfig = "Internal-CA-Config" // Should come from config
                 });
 
-                if (response.IsSuccessStatusCode)
+                if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity)
                 {
-                    var result = await response.Content.ReadFromJsonAsync<ProxyResponse>();
-                    
-                    return new Certificate { 
-                        Id = Guid.NewGuid(),
-                        SerialNumber = result?.SerialNumber ?? "Unknown",
-                        CommonName = result?.CommonName ?? "Issued via Proxy",
-                        Thumbprint = result?.Thumbprint ?? Guid.NewGuid().ToString("N"),
-                        IssuerDN = result?.IssuerDN ?? "Unknown",
-                        NotBefore = result?.NotBefore ?? DateTime.UtcNow,
-                        NotAfter = result?.NotAfter ?? DateTime.UtcNow.AddYears(1),
-                        Algorithm = "RSA-2048",
-                        KeySize = 2048,
-                        RawData = result?.CertificateBase64 != null ? Convert.FromBase64String("AAAA") : null, // Mocking byte array
-                        CreatedAt = DateTime.UtcNow,
-                        UpdatedAt = DateTime.UtcNow
-                    };
+                    throw new CertificateRequestRejectedException("The CA refused the certificate request.");
                 }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    throw new CertificateAuthorityUnavailableException($"The ADCS proxy returned {(int)response.StatusCode}.");
+                }
+
+                return (await response.Content.ReadFromJsonAsync<ProxyResponse>())?.CertificateBase64;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+            {
+                throw new CertificateAuthorityUnavailableException("The ADCS proxy could not be reached or gave an unreadable answer.", ex);
+            }
+        }
+
+        private static Certificate ToCertificate(string? certificateBase64, byte[] requestedKey)
+        {
+            X509Certificate2 certificate;
+            try
+            {
+                certificate = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(certificateBase64 ?? ""));
+            }
+            catch (Exception ex) when (ex is FormatException or CryptographicException)
+            {
+                throw new CertificateAuthorityUnavailableException("The ADCS proxy did not return a readable certificate.", ex);
             }
 
-            _logger.LogWarning("No ADCS Proxy configured or call failed. Using mock.");
-            
-            return new Certificate
+            using (certificate)
             {
-                Id = Guid.NewGuid(),
-                CommonName = "mock-cert.enterprise.local",
-                SerialNumber = "MOCK-" + Guid.NewGuid().ToString("N").Substring(0, 8),
-                Thumbprint = Guid.NewGuid().ToString("N"),
-                IssuerDN = "CN=Enterprise Mock CA, DC=enterprise, DC=local",
-                NotBefore = DateTime.UtcNow,
-                NotAfter = DateTime.UtcNow.AddYears(1),
-                Algorithm = "RSA-2048", // Default for now
-                KeySize = 2048,
-                IsPQC = false,
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow
-            };
+                if (!certificate.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(requestedKey))
+                {
+                    throw new CertificateAuthorityUnavailableException("The certificate returned does not match the key in the CSR.");
+                }
+
+                var (algorithm, keySize) = DescribeKey(certificate);
+                return new Certificate
+                {
+                    Id = Guid.NewGuid(),
+                    CommonName = certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false),
+                    SerialNumber = certificate.SerialNumber,
+                    Thumbprint = certificate.Thumbprint,
+                    IssuerDN = certificate.Issuer,
+                    NotBefore = certificate.NotBefore.ToUniversalTime(),
+                    NotAfter = certificate.NotAfter.ToUniversalTime(),
+                    Algorithm = algorithm,
+                    KeySize = keySize,
+                    RawData = certificate.RawData,
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                };
+            }
         }
 
-        public async Task<bool> RevokeCertificateAsync(string serialNumber, int reason)
+        private static (string Algorithm, int KeySize) DescribeKey(X509Certificate2 certificate)
         {
-            _logger.LogInformation("Revoking certificate {SerialNumber} for reason {Reason}", serialNumber, reason);
-            // TODO: Implementation for certutil -revoke or COM interface
-            await Task.Delay(200);
-            return true;
+            using var rsa = certificate.GetRSAPublicKey();
+            if (rsa is not null) return ($"RSA-{rsa.KeySize}", rsa.KeySize);
+
+            using var ecdsa = certificate.GetECDsaPublicKey();
+            if (ecdsa is not null) return ($"ECDSA-{ecdsa.KeySize}", ecdsa.KeySize);
+
+            var oid = certificate.PublicKey.Oid;
+            return (oid.FriendlyName ?? oid.Value ?? "Unknown", 0);
         }
 
-        private class ProxyResponse
+        private sealed class ProxyResponse
         {
-            public string SerialNumber { get; set; } = string.Empty;
-            public string Thumbprint { get; set; } = string.Empty;
-            public string CommonName { get; set; } = string.Empty;
-            public string IssuerDN { get; set; } = string.Empty;
-            public DateTime NotBefore { get; set; }
-            public DateTime NotAfter { get; set; }
-            public string CertificateBase64 { get; set; } = string.Empty;
+            public string? CertificateBase64 { get; set; }
         }
     }
 }

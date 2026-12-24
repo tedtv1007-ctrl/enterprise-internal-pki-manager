@@ -11,4 +11,7 @@ namespace EnterprisePKI.Shared.Models
         public DateTime? LastHeartbeat { get; set; }
         public string Status { get; set; } = "Offline";
     }
+
+    /// <summary>A newly issued Collector token. The Portal keeps only its hash, so it is shown once.</summary>
+    public record AgentToken(string Hostname, string Token);
 }

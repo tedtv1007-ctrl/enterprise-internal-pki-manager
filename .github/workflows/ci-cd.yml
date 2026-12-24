@@ -50,7 +50,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate docker compose
-        run: docker compose -f docker-compose.yml config
+        run: |
+          cp .env.sample .env
+          docker compose -f docker-compose.yml config --quiet
 
   e2e-tests:
     runs-on: ubuntu-latest
@@ -58,6 +60,22 @@ jobs:
     env:
       ASPNETCORE_ENVIRONMENT: Development
       E2E_BASE_URL: http://localhost:5261
+      # All UI traffic shares one API token, so the default limit of 60/min is too low for the suite.
+      Portal__RateLimiting__PermitLimit: 1000
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: pki
+          POSTGRES_PASSWORD: pki_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pki"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout
@@ -76,6 +94,11 @@ jobs:
 
       - name: Install Playwright browsers
         run: pwsh src/E2E.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps
+
+      - name: Load database schema and seed data
+        run: psql -h localhost -U postgres -d pki -v ON_ERROR_STOP=1 -f src/Portal/Schema/init.sql
+        env:
+          PGPASSWORD: pki_password
 
       - name: Start Portal API
         run: dotnet run --project src/Portal/Portal.csproj --configuration Release --no-build --urls http://localhost:5069 > portal.log 2>&1 &

@@ -92,7 +92,7 @@ Enterprise Internal PKI Manager 是一套企業內部憑證生命週期管理平
 
 ### 3.1 功能區域
 
-- **Request New Cert 按鈕**（右上角紫色按鈕）：發起新的憑證簽發請求
+- **Request New Cert 按鈕**（右上角紫色按鈕）：發起新的憑證簽發請求。請先在使用憑證的伺服器上產生金鑰與 CSR，再貼上 CSR（PEM 格式）、填寫申請人並選擇模板。私鑰不需上傳
 - **搜尋框**：輸入 Common Name 或 Thumbprint 進行即時篩選
 - **憑證計數**：左上角顯示當前顯示的憑證數量
 
@@ -268,7 +268,7 @@ docker-compose up -d
 ## 8. 常見問題
 
 ### Q: 儀表板數字顯示為 0？
-**A**: 系統啟動後需要 Portal API 提供數據。請確認 Portal API 服務正在運行，並檢查 `appsettings.json` 中的 `PortalApi:BaseUrl` 設定。若 API 無法連線，系統會顯示預設的示範數據。
+**A**: 系統啟動後需要 Portal API 提供數據。請確認 Portal API 服務正在運行，並檢查 `appsettings.json` 中的 `PortalApi:BaseUrl` 設定。若 API 無法連線，頁面會顯示「Data unavailable」錯誤。
 
 ### Q: 代理程式顯示 OFFLINE？
 **A**: 當代理程式超過 5 分鐘未發送心跳，即判定為離線。請檢查：

@@ -9,7 +9,7 @@
   <ItemGroup>
     <PackageReference Include="Radzen.Blazor" Version="10.0.6" />
     <ProjectReference Include="..\Portal.UI.Client\Portal.UI.Client.csproj" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.5" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
