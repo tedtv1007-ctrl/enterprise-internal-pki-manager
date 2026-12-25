@@ -23,6 +23,17 @@ namespace Portal.UI.Client.Services
             return res?.Items?.ToList() ?? new();
         }
 
+        public async Task<PaginatedResult<InstalledCertificate>> GetInstalledCertificatesAsync(
+            string? search = null, string? issuerType = null, string? installMethod = null, bool unrecognizedRoots = false, int page = 1, int pageSize = 20)
+        {
+            var url = $"api/installed-certificates?page={page}&pageSize={pageSize}";
+            if (!string.IsNullOrWhiteSpace(search)) url += $"&search={Uri.EscapeDataString(search.Trim())}";
+            if (issuerType is not null) url += $"&issuerType={issuerType}";
+            if (installMethod is not null) url += $"&installMethod={installMethod}";
+            if (unrecognizedRoots) url += "&unrecognizedRoots=true";
+            return await _http.GetFromJsonAsync<PaginatedResult<InstalledCertificate>>(url) ?? new();
+        }
+
         public async Task<List<Agent>> GetAgentsAsync()
         {
             var res = await _http.GetFromJsonAsync<PaginatedResult<Agent>>("api/Agents");

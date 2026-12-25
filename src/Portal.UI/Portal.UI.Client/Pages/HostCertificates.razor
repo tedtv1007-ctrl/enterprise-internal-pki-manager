@@ -1,0 +1,156 @@
+@page "/host-certificates"
+@using Portal.UI.Client.Services
+@using EnterprisePKI.Shared.Models
+@inject PkiApiClient ApiClient
+@rendermode InteractiveServer
+
+<PageTitle>Host Certificates</PageTitle>
+
+<RadzenStack Gap="1rem" Style="width: 100%;" data-testid="host-certificates">
+    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.75rem">
+        <RadzenIcon Icon="verified_user" Style="color: var(--rz-primary);" />
+        <RadzenText TextStyle="TextStyle.H4" Style="margin: 0;">Host Certificates</RadzenText>
+    </RadzenStack>
+
+    @if (loadFailed)
+    {
+        <Portal.UI.Client.Components.LoadError />
+    }
+    else
+    {
+        @if (unrecognizedCount > 0)
+        {
+            <div data-testid="unrecognized-roots">
+                <RadzenAlert AlertStyle="AlertStyle.Warning" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false">
+                    <RadzenStack Gap="0.5rem" AlignItems="AlignItems.Start">
+                        <span style="color: var(--rz-text-color);">
+                            <strong>@(unrecognizedCount == 1 ? "1 trusted root has" : $"{unrecognizedCount} trusted roots have") no known origin.</strong>
+                            A host that trusts a root accepts any website it vouches for. Remove the ones nobody can explain.
+                        </span>
+                        @if (!unrecognizedOnly)
+                        {
+                            <RadzenButton data-testid="show-unrecognized" Text="Show these roots" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Warning"
+                                          Disabled="@(!RendererInfo.IsInteractive)" Click="@ShowUnrecognized" />
+                        }
+                    </RadzenStack>
+                </RadzenAlert>
+            </div>
+        }
+
+        <RadzenCard Style="padding: 0;">
+            <RadzenStack Orientation="Orientation.Horizontal" Wrap="FlexWrap.Wrap" AlignItems="AlignItems.End" Gap="1rem" Style="padding: 1rem;">
+                <RadzenStack Gap="0.25rem">
+                    <RadzenLabel Text="Search" Component="host-search" />
+                    <RadzenTextBox Name="host-search" @bind-Value="search" Placeholder="Name, thumbprint or host" Change="@(_ => ReloadAsync())" />
+                </RadzenStack>
+                <RadzenStack Gap="0.25rem">
+                    <RadzenLabel Text="Issued by" Component="issuer-type" />
+                    <RadzenDropDown Name="issuer-type" @bind-Value="issuerType" Data="@IssuerOptions" TextProperty="Value" ValueProperty="Key"
+                                    TValue="string" AllowClear="true" Placeholder="Any" Change="@(_ => ReloadAsync())" />
+                </RadzenStack>
+                <RadzenStack Gap="0.25rem">
+                    <RadzenLabel Text="Installed by" Component="install-method" />
+                    <RadzenDropDown Name="install-method" @bind-Value="installMethod" Data="@MethodOptions" TextProperty="Value" ValueProperty="Key"
+                                    TValue="string" AllowClear="true" Placeholder="Any" Change="@(_ => ReloadAsync())" />
+                </RadzenStack>
+                <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" Style="height: 2.25rem;">
+                    <RadzenCheckBox Name="unrecognized-only" @bind-Value="unrecognizedOnly" TValue="bool" Change="@(_ => ReloadAsync())" />
+                    <RadzenLabel Text="Unrecognized roots only" Component="unrecognized-only" />
+                </RadzenStack>
+            </RadzenStack>
+
+            <RadzenDataGrid @ref="grid" Data="@certificates" Count="@total" LoadData="@LoadAsync" TItem="InstalledCertificate" AllowPaging="true" PageSize="20"
+                            EmptyText="No certificates match. Collectors report every hour." Style="width: 100%;">
+                <Columns>
+                    <RadzenDataGridColumn TItem="InstalledCertificate" Title="Certificate" Width="260px">
+                        <Template Context="cert">
+                            <RadzenStack Gap="0.125rem">
+                                <span style="font-weight: 600;" title="@cert.Subject">@cert.Subject</span>
+                                <span style="opacity: 0.6; font-family: monospace; font-size: 0.75rem;" title="@cert.Thumbprint">@cert.Thumbprint</span>
+                                @if (cert.IsUnrecognizedRoot)
+                                {
+                                    <span><RadzenBadge Text="UNRECOGNIZED ROOT" BadgeStyle="BadgeStyle.Danger" /></span>
+                                }
+                            </RadzenStack>
+                        </Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn TItem="InstalledCertificate" Title="Host" Width="150px">
+                        <Template Context="cert">
+                            <RadzenStack Gap="0.125rem">
+                                <span>@cert.Hostname</span>
+                                <span style="opacity: 0.6; font-size: 0.8rem;">@cert.Store</span>
+                            </RadzenStack>
+                        </Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn TItem="InstalledCertificate" Title="Issued by" Width="120px">
+                        <Template Context="cert"><span title="@cert.IssuerDN">@IssuerOptions.GetValueOrDefault(cert.IssuerType, cert.IssuerType)</span></Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn TItem="InstalledCertificate" Title="Installed by" Width="150px">
+                        <Template Context="cert"><span style="white-space: normal;">@MethodOptions.GetValueOrDefault(cert.InstallMethod, cert.InstallMethod)</span></Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn TItem="InstalledCertificate" Title="Expiration" Width="110px">
+                        <Template Context="cert">@cert.NotAfter.ToString("yyyy-MM-dd")</Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn TItem="InstalledCertificate" Title="Last seen (UTC)" Width="130px">
+                        <Template Context="cert"><span style="white-space: normal;">@cert.LastSeen.ToUniversalTime().ToString("yyyy-MM-dd HH:mm")</span></Template>
+                    </RadzenDataGridColumn>
+                </Columns>
+            </RadzenDataGrid>
+        </RadzenCard>
+    }
+</RadzenStack>
+
+@code {
+    private static readonly Dictionary<string, string> IssuerOptions = new()
+    {
+        [IssuerTypes.Microsoft] = "Microsoft",
+        [IssuerTypes.Public] = "Public CA",
+        [IssuerTypes.Enterprise] = "Company CA",
+        [IssuerTypes.SelfSigned] = "Self-signed",
+        [IssuerTypes.Unknown] = "Unknown"
+    };
+
+    private static readonly Dictionary<string, string> MethodOptions = new()
+    {
+        [InstallMethods.Windows] = "Windows",
+        [InstallMethods.GroupPolicy] = "Group Policy",
+        [InstallMethods.ActiveDirectory] = "Active Directory",
+        [InstallMethods.Portal] = "PKI Manager",
+        [InstallMethods.Unknown] = "Unknown (possibly manual)"
+    };
+
+    private RadzenDataGrid<InstalledCertificate>? grid;
+    private IEnumerable<InstalledCertificate>? certificates; // null makes the grid load its first page
+    private int total;
+    private int unrecognizedCount;
+    private bool loadFailed;
+    private string? search;
+    private string? issuerType;
+    private string? installMethod;
+    private bool unrecognizedOnly;
+
+    private async Task LoadAsync(LoadDataArgs args)
+    {
+        try
+        {
+            var size = args.Top ?? 20;
+            var result = await ApiClient.GetInstalledCertificatesAsync(search, issuerType, installMethod, unrecognizedOnly, (args.Skip ?? 0) / size + 1, size);
+            certificates = result.Items;
+            total = result.TotalCount;
+            unrecognizedCount = (await ApiClient.GetInstalledCertificatesAsync(unrecognizedRoots: true, pageSize: 1)).TotalCount;
+        }
+        catch (Exception)
+        {
+            loadFailed = true;
+        }
+    }
+
+    // Back to the first page, because a filter can leave fewer pages than the current one.
+    private Task ReloadAsync() => grid!.FirstPage(forceReload: true);
+
+    private Task ShowUnrecognized()
+    {
+        (unrecognizedOnly, search, issuerType, installMethod) = (true, null, null, null);
+        return ReloadAsync();
+    }
+}

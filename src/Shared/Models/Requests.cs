@@ -29,15 +29,33 @@ namespace EnterprisePKI.Shared.Models
     {
         public string Hostname { get; set; } = string.Empty;
         public List<CertificateDiscovery> Certificates { get; set; } = new();
+
+        /// <summary>Stores that were read completely. A certificate missing from one of these is gone from the host.</summary>
+        public List<string> ScannedStores { get; set; } = new();
     }
 
     public class CertificateDiscovery
     {
         public string Thumbprint { get; set; } = string.Empty;
-        public string StoreLocation { get; set; } = string.Empty; // e.g. "My/LocalMachine", "IIS Site: Default Web Site"
+        public string StoreLocation { get; set; } = string.Empty; // "LocalMachine/Root" or "User:alice/My"
         public string CommonName { get; set; } = string.Empty;
         public DateTime NotBefore { get; set; }
         public DateTime NotAfter { get; set; }
         public string BindingInfo { get; set; } = string.Empty; // e.g. "1.1.1.1:443"
+        public string IssuerDN { get; set; } = string.Empty;
+        public string Algorithm { get; set; } = string.Empty;
+        public int KeySize { get; set; }
+
+        /// <summary>Where the host keeps the certificate: one of <see cref="CertificateSources"/>.</summary>
+        public string Source { get; set; } = CertificateSources.Local;
+
+        /// <summary>The root of the certificate's chain (itself if self-signed), or null if the host does not have it.</summary>
+        public string? RootThumbprint { get; set; }
+
+        /// <summary>The root is on the list of public CAs that Microsoft sends to Windows.</summary>
+        public bool RootIsPublic { get; set; }
+
+        /// <summary>A CA in the chain is published in the company's Active Directory.</summary>
+        public bool HasActiveDirectoryCa { get; set; }
     }
 }

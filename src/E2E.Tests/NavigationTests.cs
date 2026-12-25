@@ -57,6 +57,19 @@ public class NavigationTests : PageTest
     }
 
     [Test]
+    public async Task Navigation_MenuToHostCertificates()
+    {
+        await Page.GotoAsync("/");
+        await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+
+        await Page.GetByText("Host Certificates").First.ClickAsync();
+        await Page.WaitForURLAsync("**/host-certificates");
+
+        await Expect(Page.Locator("[data-testid=host-certificates]")).ToBeVisibleAsync(new() { Timeout = 15000 });
+        await Expect(Page.Locator("[data-testid=load-error]")).ToHaveCountAsync(0);
+    }
+
+    [Test]
     public async Task Navigation_CertificatesToDashboard()
     {
         await Page.GotoAsync("/certificates");

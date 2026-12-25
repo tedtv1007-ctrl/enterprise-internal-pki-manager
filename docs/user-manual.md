@@ -117,6 +117,23 @@ Enterprise Internal PKI Manager 是一套企業內部憑證生命週期管理平
 
 ---
 
+### 3.4 主機憑證（Host Certificates）
+
+列出每台主機憑證存放區中的憑證，以及它們的來源。Collector 每小時更新一次。
+
+| 欄位 | 可能的值 |
+|------|----------|
+| **Issued by**（誰簽發） | Microsoft、Public CA（外部機構）、Company CA（企業 CA）、Self-signed（自簽）、Unknown |
+| **Installed by**（如何安裝） | Windows、Group Policy、Active Directory、PKI Manager、Unknown (possibly manual) |
+
+- **UNRECOGNIZED ROOT**：主機信任這個根憑證，但找不到來源。持有它的人可以冒充任何網站，請優先確認。
+- Windows 不記錄是誰安裝憑證，因此 `Unknown` 只表示「沒有找到其他來源」，不代表一定是使用者安裝的。
+- 發布在 Active Directory 的企業 CA 會自動辨識。其他企業根憑證請把指紋加入 Portal 設定 `Portal:EnterpriseRootThumbprints`，下次掃描後生效。
+- 使用者的根憑證只有在該使用者登入時才讀得到；登出期間會保留上次的結果，請參考 **Last seen**。
+- 使用者存放區的名稱包含 Windows 使用者資料夾名稱（例如 `User:alice/Root`），屬於個人資料，請依公司規定告知使用者。
+
+---
+
 ## 4. 部署中心（Deployment Center）
 
 ![部署中心畫面](screenshots/03-deployments.png)

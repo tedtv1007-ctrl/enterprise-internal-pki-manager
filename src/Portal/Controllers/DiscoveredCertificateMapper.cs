@@ -12,12 +12,14 @@ internal static class DiscoveredCertificateMapper
             CommonName = discovery.CommonName,
             SerialNumber = $"DISCOVERED-{discovery.Thumbprint}",
             Thumbprint = discovery.Thumbprint,
-            IssuerDN = "Unknown",
-            NotBefore = discovery.NotBefore,
-            NotAfter = discovery.NotAfter,
-            Algorithm = "Unknown",
-            KeySize = 0,
+            IssuerDN = OrUnknown(discovery.IssuerDN),
+            NotBefore = discovery.NotBefore.ToUniversalTime(),
+            NotAfter = discovery.NotAfter.ToUniversalTime(),
+            Algorithm = OrUnknown(discovery.Algorithm),
+            KeySize = discovery.KeySize,
             Status = "Discovered"
         };
     }
+
+    private static string OrUnknown(string value) => string.IsNullOrWhiteSpace(value) ? "Unknown" : value;
 }

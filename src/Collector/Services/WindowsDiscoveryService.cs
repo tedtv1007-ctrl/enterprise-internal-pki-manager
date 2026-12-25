@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using EnterprisePKI.Shared.Models;
 using Microsoft.Extensions.Logging;
@@ -11,46 +9,30 @@ namespace EnterprisePKI.Collector.Services
     public class WindowsDiscoveryService : IDiscoveryService
     {
         private readonly ILogger<WindowsDiscoveryService> _logger;
+        private readonly ILoggerFactory _loggerFactory;
 
-        public WindowsDiscoveryService(ILogger<WindowsDiscoveryService> logger)
+        public WindowsDiscoveryService(ILoggerFactory loggerFactory)
         {
-            _logger = logger;
+            _loggerFactory = loggerFactory;
+            _logger = loggerFactory.CreateLogger<WindowsDiscoveryService>();
         }
 
-        public async Task<List<CertificateDiscovery>> DiscoverCertificatesAsync()
+        public Task<DiscoveryReport> DiscoverCertificatesAsync()
         {
-            var discovered = new List<CertificateDiscovery>();
+            var report = new DiscoveryReport { Hostname = Environment.MachineName };
+            if (!OperatingSystem.IsWindows())
+            {
+                _logger.LogWarning("Certificate discovery only works on Windows.");
+                return Task.FromResult(report);
+            }
 
             _logger.LogInformation("Starting certificate discovery on Windows...");
+            var scan = new WindowsCertificateStores(_loggerFactory.CreateLogger<WindowsCertificateStores>()).Read();
+            report.ScannedStores = [.. scan.ScannedStores];
+            report.Certificates = CertificateDiscoveryMapper.Map(scan);
+            DiscoverFromIIS(report.Certificates);
 
-            // 1. Discover from Local Machine Store
-            DiscoverFromStore(StoreLocation.LocalMachine, discovered);
-
-            // 2. Discover from IIS (if available)
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                DiscoverFromIIS(discovered);
-            }
-
-            return await Task.FromResult(discovered);
-        }
-
-        private void DiscoverFromStore(StoreLocation location, List<CertificateDiscovery> discovered)
-        {
-            try
-            {
-                using var store = new X509Store(StoreName.My, location);
-                store.Open(OpenFlags.ReadOnly);
-
-                foreach (var cert in store.Certificates)
-                {
-                    discovered.Add(CertificateDiscoveryMapper.FromX509Certificate(cert, location));
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to discover from Windows Store {Location}", location);
-            }
+            return Task.FromResult(report);
         }
 
         private void DiscoverFromIIS(List<CertificateDiscovery> discovered)
