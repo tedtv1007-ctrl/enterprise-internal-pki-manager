@@ -2,11 +2,13 @@ using System.Net.Http.Headers;
 using System.Threading.RateLimiting;
 using EnterprisePKI.Portal;
 using EnterprisePKI.Portal.Security;
+using EnterprisePKI.Portal.Services.Notifications;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
 using EnterprisePKI.Shared.Models;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -69,6 +71,17 @@ builder.Services.AddRateLimiter(options =>
             });
     });
 });
+
+// Reminders about expiring certificates
+builder.Services.AddOptions<NotificationOptions>()
+    .BindConfiguration(NotificationOptions.Section)
+    .ValidateOnStart();
+builder.Services.AddSingleton<IValidateOptions<NotificationOptions>, NotificationOptionsValidator>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddTransient<INotificationChannel, EmailChannel>();
+builder.Services.AddHttpClient<INotificationChannel, TeamsChannel>(client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddTransient<ExpiryNotifier>();
+builder.Services.AddHostedService<ExpiryNotificationWorker>();
 
 // Health checks
 builder.Services.AddHealthChecks();

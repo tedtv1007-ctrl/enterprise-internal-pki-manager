@@ -21,5 +21,5 @@
 
 ## Phase 4: Expansion & Hardening
 - [ ] Add Cloud (AWS/Azure) certificate discovery/management.
-- [ ] Implement advanced alerting (Teams/Email) for expiry.
+- [x] Implement advanced alerting (Teams/Email) for expiry.
 - [ ] External audit logging and compliance reporting.

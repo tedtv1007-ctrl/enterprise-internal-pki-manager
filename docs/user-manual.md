@@ -134,6 +134,31 @@ Enterprise Internal PKI Manager 是一套企業內部憑證生命週期管理平
 
 ---
 
+### 3.5 到期通知
+
+Portal 每小時檢查一次，在憑證到期前 30、14、7、1 天以及到期後各通知一次，透過 Email、Teams 或兩者送出。同時到達的提醒會合併成一則。
+
+- **範圍**：憑證清單中未撤銷的憑證，以及主機信任的企業 CA。Collector 找到的憑證若已從主機移除，就不再通知。
+- **日期以 UTC 計算**，因此台灣通常在上午 8 點到 9 點之間收到。
+- 送出失敗時每小時重試，不影響另一個管道。
+
+**設定**（環境變數，完整範例見 `.env.sample`；修改後重新啟動 Portal）：
+
+| 設定 | 說明 |
+|------|------|
+| `Portal__Notifications__Email__Host`、`Port`、`Security`、`From`、`To__0`、`To__1`… | 公司郵件伺服器與收件人 |
+| `Portal__Notifications__Email__UserName`、`Password` | 伺服器需要登入時才填 |
+| `Portal__Notifications__TeamsWebhookUrl` | 在 Teams 頻道的「工作流程」建立「收到 Teams webhook 要求時張貼到頻道」，複製產生的網址。這是機密，請勿寫入版本控制 |
+| `Portal__Notifications__DaysBefore__0`、`__1`… | 自訂提醒天數，預設 30、14、7、1 |
+
+**測試**：以下指令會送出測試訊息，並回報每個管道是否成功。
+
+```bash
+curl -X POST http://localhost:5069/api/notifications/test -H "Authorization: Bearer $PORTAL_TOKEN"
+```
+
+---
+
 ## 4. 部署中心（Deployment Center）
 
 ![部署中心畫面](screenshots/03-deployments.png)

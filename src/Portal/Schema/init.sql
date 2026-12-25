@@ -50,6 +50,15 @@ CREATE TABLE IF NOT EXISTS InstalledCertificates (
     PRIMARY KEY (EndpointId, Store, Thumbprint)
 );
 
+-- Reminders already sent, so that none is repeated
+CREATE TABLE IF NOT EXISTS ExpiryNotifications (
+    Thumbprint VARCHAR(128) NOT NULL,
+    Reminder INT NOT NULL, -- days before the end date; 0 means expired
+    Channel VARCHAR(32) NOT NULL,
+    SentAt TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (Channel, Thumbprint, Reminder)
+);
+
 CREATE TABLE IF NOT EXISTS CertificateRequests (
     Id UUID PRIMARY KEY,
     Requester VARCHAR(255) NOT NULL,
