@@ -32,6 +32,9 @@ internal sealed class WindowsCertificateStores(ILogger<WindowsCertificateStores>
         Scan("LocalMachine/Root",
             () => ReadKey(machine, $@"SOFTWARE\{Certificates}\ROOT", CertificateSources.Local),
             () => ReadKey(machine, $@"SOFTWARE\{Certificates}\AuthRoot", CertificateSources.MicrosoftUpdate),
+            // Meant for Microsoft's test and preview roots, but Windows trusts whatever is in them.
+            () => ReadKey(machine, $@"SOFTWARE\{Certificates}\TestSignRoot", CertificateSources.Local),
+            () => ReadKey(machine, $@"SOFTWARE\{Certificates}\FlightRoot", CertificateSources.Local),
             () => ReadKey(machine, $@"SOFTWARE\Policies\{Certificates}\Root", CertificateSources.GroupPolicy),
             () => ReadKey(machine, $@"{PublishedInAd}\Root", CertificateSources.ActiveDirectory));
         Scan("LocalMachine/CA",

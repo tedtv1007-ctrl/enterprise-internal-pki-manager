@@ -19,7 +19,14 @@ public static class CertificateOrigin
         "31F9FC8BA3805986B721EA7295C65B3A44534274", // Microsoft ECC TS Root Certificate Authority 2018
         "0119E81BE9A14CD8E22F40AC118C687ECBA3F4D8", // Microsoft Time Stamp Root Certificate Authority 2014
         "245C97DF7514E7CF2DF8BE72AE957B9E04741E85", // Copyright (c) 1997 Microsoft Corp.
-        "7F88CD7223F3C813818C994614A89C99FA3B5247"  // Microsoft Authenticode(tm) Root Authority
+        "7F88CD7223F3C813818C994614A89C99FA3B5247", // Microsoft Authenticode(tm) Root Authority
+
+        // For test-signed and preview versions of Windows, but present on normal ones too.
+        "2BD63D28D7BCD0E251195AEB519243C13142EBC3", // Microsoft Test Root Authority
+        "8A334AA8052DD244A647306A76B8178FA215F344", // Microsoft Testing Root Certificate Authority 2010
+        "A4B37F4F6DE956922273D5CB8E7E0AAFB7033B90", // Microsoft ECC Testing Root Certificate Authority 2017
+        "F8DB7E1C16F1FFD4AAAD4AAD8DFF0F2445184AEB", // Microsoft Development Root Certificate Authority 2014
+        "6CA22E5501CC80885FF281DD8B3338E89398EE18"  // Microsoft ECC Development Root Certificate Authority 2018
     };
 
     public static string IssuerType(CertificateDiscovery certificate, IReadOnlySet<string> enterpriseRoots)

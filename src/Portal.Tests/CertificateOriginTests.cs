@@ -46,6 +46,15 @@ public class CertificateOriginTests
     }
 
     [Fact]
+    public void MicrosoftTestRoots_AreKnown_ButOthersInTheSameStoreAreNot()
+    {
+        const string testRoot = "8A334AA8052DD244A647306A76B8178FA215F344";
+        Issuer(Certificate(testRoot, testRoot, "LocalMachine/Root")).Should().Be(IssuerTypes.Microsoft);
+        Method(Certificate(testRoot, testRoot, "LocalMachine/Root")).Should().Be(InstallMethods.Windows);
+        CertificateOrigin.IsUnrecognizedRoot("LocalMachine/Root", Issuer(Certificate(Root)), Method(Certificate(Root, store: "LocalMachine/Root"))).Should().BeTrue();
+    }
+
+    [Fact]
     public void Method_PublicCertificatesOthersAdded_AreNotCreditedToWindows()
     {
         Method(Certificate(isPublic: true)).Should().Be(InstallMethods.Unknown);
