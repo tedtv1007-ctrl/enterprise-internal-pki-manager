@@ -17,7 +17,7 @@ public class DiscoveredCertificateMapperTests
             CommonName = "discovered.internal.example.com",
             NotBefore = DateTime.UtcNow.AddDays(-14),
             NotAfter = DateTime.UtcNow.AddDays(120),
-            StoreLocation = "My/LocalMachine"
+            StoreLocation = "LocalMachine/My"
         };
 
         // Act

@@ -1,5 +1,6 @@
 using Dapper;
 using EnterprisePKI.Portal.Security;
+using EnterprisePKI.Portal.Services;
 using EnterprisePKI.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,12 +21,15 @@ public class AgentApiController : ControllerBase
     private static readonly HashSet<string> AllowedStatuses = ["InProgress", "Completed", "Failed"];
 
     private readonly string _connectionString;
+    private readonly HashSet<string> _enterpriseRoots;
     private readonly IDataProtectorFacade _protector;
     private readonly ILogger<AgentApiController> _logger;
 
     public AgentApiController(IConfiguration configuration, IDataProtectorFacade protector, ILogger<AgentApiController> logger)
     {
         _connectionString = configuration.GetConnectionString("DefaultConnection") ?? "";
+        _enterpriseRoots = (configuration.GetSection("Portal:EnterpriseRootThumbprints").Get<string[]>() ?? [])
+            .Select(t => t.Replace(" ", "")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _protector = protector;
         _logger = logger;
     }
@@ -109,12 +113,16 @@ public class AgentApiController : ControllerBase
         await db.OpenAsync();
         using var transaction = await db.BeginTransactionAsync();
 
-        foreach (var discovered in report.Certificates)
+        await SaveInstalledCertificatesAsync(report, db, transaction);
+
+        foreach (var discovered in report.Certificates.Where(BelongsInInventory))
         {
             await db.ExecuteAsync(
                 @"INSERT INTO Certificates (Id, CommonName, SerialNumber, Thumbprint, IssuerDN, NotBefore, NotAfter, Algorithm, KeySize, Status)
                   VALUES (@Id, @CommonName, @SerialNumber, @Thumbprint, @IssuerDN, @NotBefore, @NotAfter, @Algorithm, @KeySize, @Status)
-                  ON CONFLICT (Thumbprint) DO NOTHING",
+                  ON CONFLICT (Thumbprint) DO UPDATE
+                      SET IssuerDN = EXCLUDED.IssuerDN, Algorithm = EXCLUDED.Algorithm, KeySize = EXCLUDED.KeySize
+                      WHERE Certificates.Status = 'Discovered' AND Certificates.IssuerDN = 'Unknown'",
                 DiscoveredCertificateMapper.ToUnmanagedCertificate(Guid.NewGuid(), discovered),
                 transaction);
 
@@ -129,6 +137,47 @@ public class AgentApiController : ControllerBase
 
         await transaction.CommitAsync();
         return Ok(new { Message = "Discovery processed successfully" });
+    }
+
+    /// <summary>The inventory holds the certificates that servers use, not the CAs they trust or their users' own certificates.</summary>
+    private static bool BelongsInInventory(CertificateDiscovery certificate) =>
+        !certificate.StoreLocation.EndsWith("/Root", StringComparison.Ordinal)
+        && !certificate.StoreLocation.EndsWith("/CA", StringComparison.Ordinal)
+        && !certificate.StoreLocation.StartsWith("User:", StringComparison.Ordinal);
+
+    /// <summary>Replaces what is known about the stores in the report, so removed certificates disappear.</summary>
+    private async Task SaveInstalledCertificatesAsync(DiscoveryReport report, NpgsqlConnection db, NpgsqlTransaction transaction)
+    {
+        var endpointId = await db.ExecuteScalarAsync<Guid>("SELECT Id FROM Endpoints WHERE Hostname = @Host", new { Host }, transaction);
+        var deployedByPortal = (await db.QueryAsync<string>(
+            @"SELECT c.Thumbprint FROM DeploymentJobs j JOIN Certificates c ON c.Id = j.CertificateId
+              WHERE LOWER(j.TargetHostname) = LOWER(@Host) AND j.Status = 'Completed'", new { Host }, transaction))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        await db.ExecuteAsync("DELETE FROM InstalledCertificates WHERE EndpointId = @endpointId AND Store = ANY(@ScannedStores)",
+            new { endpointId, report.ScannedStores }, transaction);
+
+        var rows = report.Certificates.Where(c => report.ScannedStores.Contains(c.StoreLocation)).Select(c =>
+        {
+            var issuerType = CertificateOrigin.IssuerType(c, _enterpriseRoots);
+            var installMethod = CertificateOrigin.InstallMethod(c, deployedByPortal);
+            return new
+            {
+                endpointId,
+                Store = c.StoreLocation,
+                c.Thumbprint,
+                Subject = c.CommonName,
+                c.IssuerDN,
+                NotAfter = c.NotAfter.ToUniversalTime(),
+                issuerType,
+                installMethod,
+                IsUnrecognizedRoot = CertificateOrigin.IsUnrecognizedRoot(c.StoreLocation, issuerType, installMethod)
+            };
+        });
+        await db.ExecuteAsync(
+            @"INSERT INTO InstalledCertificates (EndpointId, Store, Thumbprint, Subject, IssuerDN, NotAfter, IssuerType, InstallMethod, IsUnrecognizedRoot)
+              VALUES (@endpointId, @Store, @Thumbprint, @Subject, @IssuerDN, @NotAfter, @issuerType, @installMethod, @IsUnrecognizedRoot)
+              ON CONFLICT DO NOTHING", rows, transaction);
     }
 }
 

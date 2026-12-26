@@ -16,11 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrading
 1. Run `src/Portal/Schema/migrations/001-agent-tokens.sql` on the existing database
 2. For each host: `POST /api/agents/{hostname}/token`, then set `Portal:AgentToken` in that Collector's settings (it replaces `Portal:ApiAuthToken`)
-3. Upgrade Portal and Collectors together: `/api/certificates/discovery`, `/api/deployments/jobs/{hostname}` and `/api/deployments/jobs/{id}/status` moved to `/api/agent`
+3. Run `src/Portal/Schema/migrations/002-installed-certificates.sql`, and list your own root CAs in `Portal:EnterpriseRootThumbprints` unless they are published in Active Directory
+4. Run `src/Portal/Schema/migrations/003-expiry-notifications.sql`
+5. Upgrade Portal and Collectors together: `/api/certificates/discovery`, `/api/deployments/jobs/{hostname}` and `/api/deployments/jobs/{id}/status` moved to `/api/agent`
 
 ### Added
 - Collectors send a heartbeat every minute, so running agents show as online
 - Certificates past their end date are reported as `Expired`
+- Collectors also read the root, intermediate, Group Policy, Active Directory and user stores, and the Portal shows who issued each certificate and how it was installed (page **Host Certificates**, `GET /api/installed-certificates`)
+- Trusted roots that nothing explains are flagged
+- Reminders by email and Teams 30, 14, 7 and 1 days before a certificate or company CA expires, and once it has. Set them up under `Portal:Notifications` and check them with `POST /api/notifications/test`
+- Discovered certificates show their real issuer, algorithm and key size instead of `Unknown`
 
 ### Fixed (truthful results)
 - Gateway no longer returns a made-up certificate when the CA is missing, unreachable or refuses; it returns 422 (rejected) or 502 (unavailable)

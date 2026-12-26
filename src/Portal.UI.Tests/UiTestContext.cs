@@ -28,12 +28,17 @@ public sealed class FakePortalApi : HttpMessageHandler
     public HttpStatusCode Status { get; set; } = HttpStatusCode.ServiceUnavailable;
     public object? Body { get; set; }
     public List<(string Path, string Body)> Posts { get; } = [];
+    public List<string> Gets { get; } = [];
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (request.Method == HttpMethod.Post)
         {
             Posts.Add((request.RequestUri!.AbsolutePath, await request.Content!.ReadAsStringAsync(cancellationToken)));
+        }
+        else
+        {
+            Gets.Add(request.RequestUri!.PathAndQuery);
         }
 
         return new HttpResponseMessage(Status) { Content = Body is null ? null : JsonContent.Create(Body, Body.GetType()) };

@@ -9,6 +9,7 @@ namespace Portal.UI.Tests;
 public class ApiFailureTests : UiTestContext
 {
     [Fact] public void Certificates() => ShowsErrorWithoutData<Certificates>("internal.enterprise.com");
+    [Fact] public void Hosts() => ShowsErrorWithoutData<HostCertificates>("No certificates");
     [Fact] public void Agents() => ShowsErrorWithoutData<Agents>("WIN-COLLECTOR-01");
     [Fact] public void Deployments() => ShowsErrorWithoutData<Deployments>("WIN-IIS-PROD-02");
     [Fact] public void Dashboard() => ShowsErrorWithoutData<Home>("Total Certificates");
@@ -17,7 +18,7 @@ public class ApiFailureTests : UiTestContext
     {
         var page = Render<TPage>();
 
+        page.WaitForAssertion(() => page.FindAll("[data-testid=load-error]").Should().ContainSingle());
         page.Markup.Should().NotContain(inventedText);
-        page.FindAll("[data-testid=load-error]").Should().ContainSingle();
     }
 }

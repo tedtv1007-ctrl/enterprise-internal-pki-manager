@@ -117,6 +117,48 @@ Enterprise Internal PKI Manager 是一套企業內部憑證生命週期管理平
 
 ---
 
+### 3.4 主機憑證（Host Certificates）
+
+列出每台主機憑證存放區中的憑證，以及它們的來源。Collector 每小時更新一次。
+
+| 欄位 | 可能的值 |
+|------|----------|
+| **Issued by**（誰簽發） | Microsoft、Public CA（外部機構）、Company CA（企業 CA）、Self-signed（自簽）、Unknown |
+| **Installed by**（如何安裝） | Windows、Group Policy、Active Directory、PKI Manager、Unknown (possibly manual) |
+
+- **UNRECOGNIZED ROOT**：主機信任這個根憑證，但找不到來源。持有它的人可以冒充任何網站，請優先確認。
+- Windows 不記錄是誰安裝憑證，因此 `Unknown` 只表示「沒有找到其他來源」，不代表一定是使用者安裝的。
+- 發布在 Active Directory 的企業 CA 會自動辨識。其他企業根憑證請把指紋加入 Portal 設定 `Portal:EnterpriseRootThumbprints`，下次掃描後生效。
+- 使用者的根憑證只有在該使用者登入時才讀得到；登出期間會保留上次的結果，請參考 **Last seen**。
+- 使用者存放區的名稱包含 Windows 使用者資料夾名稱（例如 `User:alice/Root`），屬於個人資料，請依公司規定告知使用者。
+
+---
+
+### 3.5 到期通知
+
+Portal 每小時檢查一次，在憑證到期前 30、14、7、1 天以及到期後各通知一次，透過 Email、Teams 或兩者送出。同時到達的提醒會合併成一則。
+
+- **範圍**：憑證清單中未撤銷的憑證，以及主機信任的企業 CA。Collector 找到的憑證若已從主機移除，就不再通知。
+- **日期以 UTC 計算**，因此台灣通常在上午 8 點到 9 點之間收到。
+- 送出失敗時每小時重試，不影響另一個管道。
+
+**設定**（環境變數，完整範例見 `.env.sample`；修改後重新啟動 Portal）：
+
+| 設定 | 說明 |
+|------|------|
+| `Portal__Notifications__Email__Host`、`Port`、`Security`、`From`、`To__0`、`To__1`… | 公司郵件伺服器與收件人 |
+| `Portal__Notifications__Email__UserName`、`Password` | 伺服器需要登入時才填 |
+| `Portal__Notifications__TeamsWebhookUrl` | 在 Teams 頻道的「工作流程」建立「收到 Teams webhook 要求時張貼到頻道」，複製產生的網址。這是機密，請勿寫入版本控制 |
+| `Portal__Notifications__DaysBefore__0`、`__1`… | 自訂提醒天數，預設 30、14、7、1 |
+
+**測試**：以下指令會送出測試訊息，並回報每個管道是否成功。
+
+```bash
+curl -X POST http://localhost:5069/api/notifications/test -H "Authorization: Bearer $PORTAL_TOKEN"
+```
+
+---
+
 ## 4. 部署中心（Deployment Center）
 
 ![部署中心畫面](screenshots/03-deployments.png)

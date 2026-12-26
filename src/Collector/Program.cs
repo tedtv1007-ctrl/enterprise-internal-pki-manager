@@ -84,12 +84,7 @@ namespace EnterprisePKI.Collector.Services
                     var reportingService = scope.ServiceProvider.GetRequiredService<ReportingService>();
 
                     // 1. Discovery
-                    var discoveredCerts = await _discoveryService.DiscoverCertificatesAsync();
-                    var report = new DiscoveryReport
-                    {
-                        Hostname = Environment.MachineName,
-                        Certificates = discoveredCerts
-                    };
+                    var report = await _discoveryService.DiscoverCertificatesAsync();
                     await reportingService.ReportDiscoveryAsync(report);
 
                     // 2. Deployment Jobs

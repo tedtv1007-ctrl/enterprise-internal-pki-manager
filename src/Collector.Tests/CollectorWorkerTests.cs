@@ -14,7 +14,7 @@ public class CollectorWorkerTests
     {
         var portal = new RecordingPortal();
         var discovery = new Mock<IDiscoveryService>();
-        discovery.Setup(d => d.DiscoverCertificatesAsync()).Returns(new TaskCompletionSource<List<EnterprisePKI.Shared.Models.CertificateDiscovery>>().Task);
+        discovery.Setup(d => d.DiscoverCertificatesAsync()).Returns(new TaskCompletionSource<EnterprisePKI.Shared.Models.DiscoveryReport>().Task);
         await using var services = new ServiceCollection()
             .AddTransient(_ => new ReportingService(new HttpClient(portal) { BaseAddress = new Uri("http://portal.test") }, NullLogger<ReportingService>.Instance))
             .BuildServiceProvider();

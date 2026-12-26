@@ -35,6 +35,30 @@ CREATE TABLE IF NOT EXISTS CertificateDeployments (
     PRIMARY KEY (CertificateId, EndpointId)
 );
 
+-- What each host has in its certificate stores, including the roots it trusts
+CREATE TABLE IF NOT EXISTS InstalledCertificates (
+    EndpointId UUID NOT NULL REFERENCES Endpoints(Id) ON DELETE CASCADE,
+    Store VARCHAR(255) NOT NULL,
+    Thumbprint VARCHAR(128) NOT NULL,
+    Subject TEXT NOT NULL,
+    IssuerDN TEXT NOT NULL,
+    NotAfter TIMESTAMP WITH TIME ZONE NOT NULL,
+    IssuerType VARCHAR(32) NOT NULL,
+    InstallMethod VARCHAR(32) NOT NULL,
+    IsUnrecognizedRoot BOOLEAN NOT NULL,
+    LastSeen TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (EndpointId, Store, Thumbprint)
+);
+
+-- Reminders already sent, so that none is repeated
+CREATE TABLE IF NOT EXISTS ExpiryNotifications (
+    Thumbprint VARCHAR(128) NOT NULL,
+    Reminder INT NOT NULL, -- days before the end date; 0 means expired
+    Channel VARCHAR(32) NOT NULL,
+    SentAt TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (Channel, Thumbprint, Reminder)
+);
+
 CREATE TABLE IF NOT EXISTS CertificateRequests (
     Id UUID PRIMARY KEY,
     Requester VARCHAR(255) NOT NULL,
